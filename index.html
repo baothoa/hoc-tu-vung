@@ -803,6 +803,7 @@ const OcrImport = ({ app, onDone }) => {
   const [err, setErr] = useState('');
   const [rows, setRows] = useState([]);
   const [deck, setDeck] = useState(app.decks[0] || 'Chung');
+  const [newDeck, setNewDeck] = useState('');
   const [paste, setPaste] = useState('');
   const [copied, setCopied] = useState(false);
 
@@ -915,9 +916,10 @@ const OcrImport = ({ app, onDone }) => {
       app.notify('Không có gì để lưu (thiếu nghĩa hoặc đã có trong kho).');
       return;
     }
-    if (fresh.length) app.addWords(fresh, deck);
+    const target = newDeck.trim() || deck;
+    if (fresh.length) app.addWords(fresh, target);
     if (merges.length) app.mergeSynonyms(merges);
-    app.notify(`Đã lưu ${fresh.length} từ mới vào bộ “${deck}”${merges.length ? `, gộp từ đồng nghĩa cho ${merges.length} từ đã có` : ''}${skipped ? `, bỏ qua ${skipped} dòng` : ''}.`);
+    app.notify(`Đã lưu ${fresh.length} từ mới vào bộ “${target}”${merges.length ? `, gộp từ đồng nghĩa cho ${merges.length} từ đã có` : ''}${skipped ? `, bỏ qua ${skipped} dòng` : ''}.`);
     onDone();
   };
 
@@ -1048,6 +1050,9 @@ const OcrImport = ({ app, onDone }) => {
                   </option>
                 ))}
               </select>
+            </Field>
+            <Field label="Hoặc tạo bộ từ mới">
+              <input id="ocr-newdeck" className={INPUT} value={newDeck} onChange={(e) => setNewDeck(e.target.value)} placeholder="vd: Unit 5, IELTS…" autoComplete="off" />
             </Field>
             <Btn onClick={saveAll} icon="download" className="sm:ml-auto">
               Lưu tất cả vào kho từ vựng
