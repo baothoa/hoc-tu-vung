@@ -107,6 +107,20 @@ const shuffle = (a) => {
   return r;
 };
 const fmtTime = (ms) => `${(ms / 1000).toFixed(1)}s`;
+const splitSyn = (v) => (Array.isArray(v) ? v : String(v || '').split(/[,;\n]/)).map((x) => String(x).trim()).filter(Boolean);
+const uniqSyn = (arr, self = '') => {
+  const seen = new Set([String(self).trim().toLowerCase()]);
+  const out = [];
+  arr.forEach((x) => {
+    const t = String(x).trim();
+    const k = t.toLowerCase();
+    if (k && !seen.has(k)) {
+      seen.add(k);
+      out.push(t);
+    }
+  });
+  return out;
+};
 
 const calcStreak = (days, today) => {
   const set = new Set(days);
@@ -178,6 +192,7 @@ const mkWord = (p) => ({
   pos: '',
   meaning: '',
   example: '',
+  synonyms: [],
   deck: 'Chung',
   reps: 0,
   interval: 0,
@@ -188,6 +203,21 @@ const mkWord = (p) => ({
   createdAt: Date.now(),
   ...p,
 });
+
+const SAMPLE_SYN = {
+  accomplish: ['achieve', 'complete'],
+  brilliant: ['excellent', 'outstanding'],
+  challenge: ['difficulty', 'obstacle'],
+  delicious: ['tasty', 'yummy'],
+  environment: ['surroundings', 'habitat'],
+  flexible: ['adaptable', 'versatile'],
+  journey: ['trip', 'voyage'],
+  knowledge: ['understanding', 'expertise'],
+  opportunity: ['chance', 'opening'],
+  schedule: ['timetable', 'agenda'],
+  recommend: ['suggest', 'advise'],
+  reliable: ['dependable', 'trustworthy'],
+};
 
 const sampleWords = () => [
   mkWord({ word: 'accomplish', ipa: '/əˈkɑːmplɪʃ/', pos: 'v', meaning: 'hoàn thành, đạt được', example: 'She accomplished her goal within a year.', deck: 'Công việc' }),
@@ -202,7 +232,7 @@ const sampleWords = () => [
   mkWord({ word: 'schedule', ipa: '/ˈskedʒuːl/', pos: 'n', meaning: 'lịch trình, thời gian biểu', example: 'Please check the schedule before you book.', deck: 'Công việc' }),
   mkWord({ word: 'recommend', ipa: '/ˌrekəˈmend/', pos: 'v', meaning: 'giới thiệu, đề xuất', example: 'Can you recommend a good restaurant?', deck: 'Du lịch' }),
   mkWord({ word: 'reliable', ipa: '/rɪˈlaɪəbl/', pos: 'adj', meaning: 'đáng tin cậy', example: 'She is a reliable colleague.', deck: 'Công việc' }),
-];
+].map((w) => ({ ...w, synonyms: [...(SAMPLE_SYN[w.word] || [])] }));
 
 const defaultData = () => ({
   words: sampleWords(),
@@ -221,6 +251,11 @@ const loadData = () => {
         return {
           ...base,
           ...d,
+          words: d.words.map((w) => {
+            if (Array.isArray(w.synonyms)) return w;
+            const sm = SAMPLE_SYN[String(w.word).trim().toLowerCase()];
+            return { ...w, synonyms: sm ? [...sm] : [] };
+          }),
           decks: Array.isArray(d.decks) ? d.decks : base.decks,
           settings: (() => {
             const st = { ...base.settings, ...(d.settings || {}) };
@@ -241,8 +276,9 @@ Yêu cầu:
 - Nhận diện chính xác chữ viết tay, tự sửa lỗi chính tả nhỏ nếu có.
 - Nếu trong ảnh chưa có thì bổ sung: phiên âm IPA (ipa), loại từ (pos: n, v, adj, adv, prep, conj...), và một câu ví dụ tiếng Anh ngắn (example).
 - Nghĩa tiếng Việt (meaning) viết gọn, đầy đủ dấu.
+- Nếu trong ảnh có ghi từ đồng nghĩa của một từ (thường viết cạnh từ hoặc sau các ký hiệu như "syn", "=", "≈", "~"), hãy đưa vào mảng "synonyms" (chỉ tiếng Anh). Nếu không có thì để mảng rỗng, không tự bịa thêm.
 - Chỉ trả về MỘT mảng JSON hợp lệ, không giải thích, không dùng markdown, theo mẫu:
-[{"word":"accomplish","ipa":"/əˈkɑːmplɪʃ/","pos":"v","meaning":"hoàn thành, đạt được","example":"She accomplished her goal."}]`;
+[{"word":"accomplish","ipa":"/əˈkɑːmplɪʃ/","pos":"v","meaning":"hoàn thành, đạt được","example":"She accomplished her goal.","synonyms":["achieve","complete"]}]`;
 
 const parseWords = (text) => {
   const t = String(text || '').trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
@@ -269,6 +305,7 @@ const parseWords = (text) => {
       pos: String(r.pos || r.type || '').trim(),
       meaning: String(r.meaning || r.vi || r.vietnamese || '').trim(),
       example: String(r.example || '').trim(),
+      syn: splitSyn(r.synonyms || r.syn || r.synonym).join(', '),
     }))
     .filter((r) => r.word);
   if (!rows.length) throw new Error('Không tìm thấy từ vựng nào trong dữ liệu.');
@@ -344,6 +381,7 @@ const ICONS = {
   undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11"/>',
   zap: '<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>',
   grid: '<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
   headphones: '<path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/>',
   swap: '<path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/>',
   folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
@@ -400,6 +438,27 @@ const SpeakBtn = ({ app, text, size = 20, className = '' }) => (
     <Icon n="volume" size={size} />
   </button>
 );
+
+const SynChips = ({ app, list, tone = 'light' }) =>
+  list && list.length ? (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <span className={`text-xs font-semibold ${tone === 'dark' ? 'text-white/80' : 'text-slate-400'}`}>Đồng nghĩa:</span>
+      {list.map((s) => (
+        <button
+          key={s}
+          type="button"
+          aria-label={`Nghe ${s}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            app.speak(s);
+          }}
+          className={`rounded-full px-2.5 py-1 text-xs font-semibold transition ${tone === 'dark' ? 'bg-white/20 hover:bg-white/30 text-white' : 'bg-teal-50 hover:bg-teal-100 text-teal-800 dark:bg-teal-500/15 dark:hover:bg-teal-500/25 dark:text-teal-200'}`}
+        >
+          {s}
+        </button>
+      ))}
+    </div>
+  ) : null;
 
 const Modal = ({ title, onClose, children, wide }) => {
   useEffect(() => {
@@ -512,6 +571,7 @@ const FlipCard = ({ w, flipped, onFlip, app, tall = false }) => (
             </button>
           </div>
         ) : null}
+        <SynChips app={app} list={w.synonyms} tone="dark" />
         <button
           type="button"
           onClick={(e) => {
@@ -667,6 +727,7 @@ const WordForm = ({ app, initial, onSubmit, submitText = 'Lưu từ' }) => {
     meaning: '',
     example: '',
     deck: app.decks[0] || 'Chung',
+    synText: initial && initial.synonyms ? initial.synonyms.join(', ') : '',
     ...initial,
   }));
   const [newDeck, setNewDeck] = useState('');
@@ -678,7 +739,7 @@ const WordForm = ({ app, initial, onSubmit, submitText = 'Lưu từ' }) => {
       app.notify('Hãy nhập từ tiếng Anh và nghĩa tiếng Việt.');
       return;
     }
-    onSubmit({ ...f, word: f.word.trim(), meaning: f.meaning.trim(), deck });
+    onSubmit({ ...f, word: f.word.trim(), meaning: f.meaning.trim(), deck, synonyms: uniqSyn(splitSyn(f.synText), f.word.trim()) });
   };
   return (
     <form onSubmit={submit} className="space-y-3">
@@ -706,6 +767,9 @@ const WordForm = ({ app, initial, onSubmit, submitText = 'Lưu từ' }) => {
       </div>
       <Field label="Câu ví dụ">
         <input id="wf-example" className={INPUT} value={f.example} onChange={set('example')} placeholder="She accomplished her goal." autoComplete="off" />
+      </Field>
+      <Field label="Từ đồng nghĩa (cách nhau bằng dấu phẩy)">
+        <input id="wf-syn" className={INPUT} value={f.synText} onChange={set('synText')} placeholder="achieve, complete" autoComplete="off" />
       </Field>
       <div className="grid sm:grid-cols-2 gap-3">
         <Field label="Bộ từ (thư mục)">
@@ -830,22 +894,30 @@ const OcrImport = ({ app, onDone }) => {
   const saveAll = () => {
     const seen = new Set();
     const fresh = [];
+    const merges = [];
     let skipped = 0;
     rows.forEach((r) => {
       const k = r.word.trim().toLowerCase();
-      if (!k || !r.meaning.trim() || existing.has(k) || seen.has(k)) {
+      const syns = splitSyn(r.syn);
+      if (k && existing.has(k)) {
+        if (syns.length) merges.push({ key: k, synonyms: syns });
+        else skipped++;
+        return;
+      }
+      if (!k || !r.meaning.trim() || seen.has(k)) {
         skipped++;
         return;
       }
       seen.add(k);
-      fresh.push({ word: r.word.trim(), ipa: r.ipa.trim(), pos: r.pos.trim(), meaning: r.meaning.trim(), example: r.example.trim() });
+      fresh.push({ word: r.word.trim(), ipa: r.ipa.trim(), pos: r.pos.trim(), meaning: r.meaning.trim(), example: r.example.trim(), synonyms: uniqSyn(syns, r.word) });
     });
-    if (!fresh.length) {
-      app.notify('Không có từ mới để lưu (thiếu nghĩa hoặc đã có trong kho).');
+    if (!fresh.length && !merges.length) {
+      app.notify('Không có gì để lưu (thiếu nghĩa hoặc đã có trong kho).');
       return;
     }
-    app.addWords(fresh, deck);
-    app.notify(`Đã lưu ${fresh.length} từ vào bộ “${deck}”${skipped ? `, bỏ qua ${skipped} từ trùng hoặc thiếu nghĩa` : ''}.`);
+    if (fresh.length) app.addWords(fresh, deck);
+    if (merges.length) app.mergeSynonyms(merges);
+    app.notify(`Đã lưu ${fresh.length} từ mới vào bộ “${deck}”${merges.length ? `, gộp từ đồng nghĩa cho ${merges.length} từ đã có` : ''}${skipped ? `, bỏ qua ${skipped} dòng` : ''}.`);
     onDone();
   };
 
@@ -918,7 +990,7 @@ const OcrImport = ({ app, onDone }) => {
             <p className="text-xs text-slate-500 dark:text-slate-400">Sửa các ô bị nhận diện nhầm trước khi lưu.</p>
           </div>
           <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700">
-            <table className="w-full text-left min-w-[44rem]">
+            <table className="w-full text-left min-w-[58rem]">
               <thead className="bg-slate-50 dark:bg-slate-900/60 text-xs text-slate-500">
                 <tr>
                   <th className="p-2 font-semibold w-8">#</th>
@@ -926,6 +998,7 @@ const OcrImport = ({ app, onDone }) => {
                   <th className="p-2 font-semibold">IPA</th>
                   <th className="p-2 font-semibold w-20">Loại</th>
                   <th className="p-2 font-semibold">Nghĩa</th>
+                  <th className="p-2 font-semibold">Đồng nghĩa</th>
                   <th className="p-2 font-semibold">Ví dụ</th>
                   <th className="p-2 w-10"></th>
                 </tr>
@@ -938,7 +1011,7 @@ const OcrImport = ({ app, onDone }) => {
                       <td className="p-2 text-xs text-slate-400 tabular-nums">{i + 1}</td>
                       <td className="p-1">
                         <input aria-label="Từ" className={`${cell} font-semibold`} value={r.word} onChange={(e) => setRow(r.rid, 'word', e.target.value)} />
-                        {dup ? <span className="px-2 text-[11px] text-amber-700 dark:text-amber-300">Đã có trong kho</span> : null}
+                        {dup ? <span className="px-2 text-[11px] text-amber-700 dark:text-amber-300">{r.syn.trim() ? 'Đã có, sẽ gộp từ đồng nghĩa' : 'Đã có trong kho'}</span> : null}
                       </td>
                       <td className="p-1">
                         <input aria-label="IPA" className={`${cell} ipa`} value={r.ipa} onChange={(e) => setRow(r.rid, 'ipa', e.target.value)} />
@@ -948,6 +1021,9 @@ const OcrImport = ({ app, onDone }) => {
                       </td>
                       <td className="p-1">
                         <input aria-label="Nghĩa" className={cell} value={r.meaning} onChange={(e) => setRow(r.rid, 'meaning', e.target.value)} />
+                      </td>
+                      <td className="p-1">
+                        <input aria-label="Từ đồng nghĩa" className={cell} value={r.syn} onChange={(e) => setRow(r.rid, 'syn', e.target.value)} placeholder="a, b" />
                       </td>
                       <td className="p-1">
                         <input aria-label="Ví dụ" className={cell} value={r.example} onChange={(e) => setRow(r.rid, 'example', e.target.value)} />
@@ -994,7 +1070,7 @@ const WordsPage = ({ app }) => {
     const k = q.trim().toLowerCase();
     return words
       .filter((w) => (deck === '__all' ? true : w.deck === deck))
-      .filter((w) => !k || w.word.toLowerCase().includes(k) || w.meaning.toLowerCase().includes(k))
+      .filter((w) => !k || w.word.toLowerCase().includes(k) || w.meaning.toLowerCase().includes(k) || (w.synonyms || []).some((x) => x.toLowerCase().includes(k)))
       .sort((a, b) => a.word.localeCompare(b.word));
   }, [words, q, deck]);
 
@@ -1046,7 +1122,7 @@ const WordsPage = ({ app }) => {
       <div className="flex flex-col sm:flex-row gap-3 mb-3">
         <div className="relative flex-1">
           <Icon n="search" size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-          <input id="word-search" className={`${INPUT} !pl-10`} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Tìm theo từ hoặc nghĩa…" />
+          <input id="word-search" className={`${INPUT} !pl-10`} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Tìm theo từ, nghĩa hoặc từ đồng nghĩa…" />
         </div>
         <DeckSelect app={app} value={deck} onChange={setDeck} />
       </div>
@@ -1091,6 +1167,7 @@ const WordsPage = ({ app }) => {
                   </div>
                 </div>
                 {w.example ? <p className="text-sm italic text-slate-500 dark:text-slate-400 border-l-2 border-teal-400 pl-3">{w.example}</p> : null}
+                <SynChips app={app} list={w.synonyms} />
                 <div className="flex items-center gap-2 flex-wrap text-xs mt-1">
                   <span className={`rounded-full px-2.5 py-1 font-semibold ${LEVEL_PILL[lv]}`}>{lv}</span>
                   <span className="rounded-full px-2.5 py-1 bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300">{w.deck}</span>
@@ -1527,6 +1604,7 @@ const Listening = ({ list, app }) => {
               <p className="text-2xl font-extrabold">{w.word} {w.pos ? <span className="text-sm font-semibold text-slate-400">({w.pos})</span> : null}</p>
               <p className="ipa text-slate-500 dark:text-slate-400">{w.ipa}</p>
               <p className="font-semibold">{w.meaning}</p>
+              <SynChips app={app} list={w.synonyms} />
               {w.example ? <p className="text-sm italic text-slate-500 dark:text-slate-400">{w.example}</p> : null}
             </div>
           ) : null}
@@ -1762,6 +1840,226 @@ const Translation = ({ list, app }) => {
   );
 };
 
+const SynRun = ({ pool, allWords, app, form }) => {
+  const qs = useMemo(
+    () =>
+      shuffle(pool).map((w) => {
+        const syns = w.synonyms;
+        const correct = syns[Math.floor(Math.random() * syns.length)];
+        let options = [];
+        if (form === 'mc') {
+          const ban = new Set([w.word, ...syns].map((x) => x.trim().toLowerCase()));
+          const cand = [];
+          allWords.forEach((x) => {
+            if (x.id !== w.id) {
+              cand.push(x.word);
+              (x.synonyms || []).forEach((s) => cand.push(s));
+            }
+          });
+          const uniq = uniqSyn(cand.filter((c) => !ban.has(c.trim().toLowerCase())));
+          options = shuffle([correct, ...shuffle(uniq).slice(0, 3)]);
+        }
+        return { w, correct, options };
+      }),
+    [pool, allWords, form]
+  );
+  const [i, setI] = useState(0);
+  const [val, setVal] = useState('');
+  const [picked, setPicked] = useState(null);
+  const [status, setStatus] = useState('idle');
+  const [ok, setOk] = useState(0);
+  const [fin, setFin] = useState(false);
+  const inputRef = useRef(null);
+  const q = qs[i];
+
+  useEffect(() => {
+    if (form === 'type' && inputRef.current) inputRef.current.focus();
+  }, [i, fin, form]);
+
+  if (fin) {
+    return (
+      <div className={`${CARD} p-8 text-center space-y-4 max-w-xl mx-auto`}>
+        <div className="w-16 h-16 mx-auto rounded-full bg-teal-600 text-white flex items-center justify-center">
+          <Icon n="trophy" size={32} />
+        </div>
+        <h2 className="text-2xl font-extrabold">Hoàn thành luyện từ đồng nghĩa</h2>
+        <p className="text-slate-500 dark:text-slate-400">
+          Đúng <b>{ok}</b> / {qs.length} câu.
+        </p>
+        <Btn
+          onClick={() => {
+            setI(0);
+            setVal('');
+            setPicked(null);
+            setStatus('idle');
+            setOk(0);
+            setFin(false);
+          }}
+          icon="refresh"
+        >
+          Luyện lại
+        </Btn>
+      </div>
+    );
+  }
+
+  const finished = status === 'right' || status === 'wrong' || status === 'shown';
+
+  const award = () => {
+    setOk((c) => c + 1);
+    app.addPoints(4);
+    app.markStudied();
+  };
+
+  const next = () => {
+    if (i + 1 >= qs.length) {
+      setFin(true);
+      return;
+    }
+    setI(i + 1);
+    setVal('');
+    setPicked(null);
+    setStatus('idle');
+  };
+
+  const choose = (opt) => {
+    if (finished) return;
+    setPicked(opt);
+    if (opt === q.correct) {
+      setStatus('right');
+      award();
+    } else {
+      setStatus('wrong');
+    }
+  };
+
+  const submit = (e) => {
+    e.preventDefault();
+    if (finished) {
+      next();
+      return;
+    }
+    if (!val.trim()) return;
+    if (q.w.synonyms.map(normAns).includes(normAns(val))) {
+      setStatus('right');
+      award();
+    } else {
+      setStatus('retry');
+      setTimeout(() => setStatus((s) => (s === 'retry' ? 'idle' : s)), 500);
+    }
+  };
+
+  return (
+    <div className="max-w-xl mx-auto">
+      <div className="flex items-center justify-between mb-3 text-sm text-slate-500 dark:text-slate-400">
+        <span className="font-semibold tabular-nums">{i + 1} / {qs.length}</span>
+        <span className="font-semibold">Đúng: {ok}</span>
+      </div>
+      <div className={`${CARD} p-6 sm:p-8 text-center space-y-5`}>
+        <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+          {form === 'mc' ? 'Chọn từ đồng nghĩa với' : `Gõ một từ đồng nghĩa với (có ${q.w.synonyms.length} từ)`}
+        </p>
+        <div className="flex items-center justify-center gap-3">
+          <h2 className="text-3xl sm:text-4xl font-extrabold break-words">{q.w.word}</h2>
+          <SpeakBtn app={app} text={q.w.word} />
+        </div>
+        <p className="text-sm text-slate-500 dark:text-slate-400 -mt-3">
+          <span className="ipa">{q.w.ipa}</span> {q.w.pos ? `(${q.w.pos})` : ''} • {q.w.meaning}
+        </p>
+
+        {form === 'mc' ? (
+          <div className="grid gap-2.5 text-left">
+            {q.options.map((opt) => {
+              const isAns = q.w.synonyms.map(normAns).includes(normAns(opt));
+              let cls = 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-teal-500';
+              if (finished) {
+                if (opt === q.correct || isAns) cls = 'border-emerald-500 bg-emerald-50 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 pop';
+                else if (opt === picked) cls = 'border-rose-500 bg-rose-50 dark:bg-rose-500/15 text-rose-800 dark:text-rose-200 shake';
+                else cls = 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 opacity-50';
+              }
+              return (
+                <button key={opt} type="button" disabled={finished} onClick={() => choose(opt)} className={`w-full rounded-2xl border-2 px-4 py-3.5 font-semibold transition ${cls}`}>
+                  {opt}
+                </button>
+              );
+            })}
+            {finished ? (
+              <Btn onClick={next} className="mt-2 !py-3">
+                {i + 1 >= qs.length ? 'Xem kết quả' : 'Câu tiếp theo'} <Icon n="chevronRight" size={18} />
+              </Btn>
+            ) : null}
+          </div>
+        ) : (
+          <form onSubmit={submit} className="space-y-3">
+            <input
+              id="syn-input"
+              ref={inputRef}
+              className={`${INPUT} !text-lg text-center ${status === 'retry' ? 'shake !border-rose-500' : ''} ${status === 'right' ? '!border-emerald-500 !bg-emerald-50 dark:!bg-emerald-500/10' : ''}`}
+              value={val}
+              onChange={(e) => setVal(e.target.value)}
+              disabled={finished}
+              placeholder="Gõ một từ đồng nghĩa…"
+              autoComplete="off"
+              autoCapitalize="off"
+              spellCheck={false}
+            />
+            <div className="min-h-[1.5rem] text-sm font-semibold">
+              {status === 'right' ? <span className="text-emerald-600 dark:text-emerald-400">Chính xác!</span> : null}
+              {status === 'retry' ? <span className="text-rose-600 dark:text-rose-400">Chưa đúng, hãy thử từ khác.</span> : null}
+              {status === 'shown' ? <span className="text-amber-600 dark:text-amber-400">Đáp án được hiển thị bên dưới.</span> : null}
+            </div>
+            <div className="flex gap-2 justify-center flex-wrap">
+              {!finished ? (
+                <>
+                  <Btn variant="ghost" onClick={() => setStatus('shown')}>Xem đáp án</Btn>
+                  <button type="submit" className={`inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold ${VARIANTS.primary}`}>
+                    <Icon n="check" size={18} /> Kiểm tra
+                  </button>
+                </>
+              ) : (
+                <button type="submit" className={`inline-flex items-center gap-2 rounded-xl px-6 py-2.5 text-sm font-semibold ${VARIANTS.primary}`}>
+                  {i + 1 >= qs.length ? 'Xem kết quả' : 'Câu tiếp theo'} <Icon n="chevronRight" size={18} />
+                </button>
+              )}
+            </div>
+          </form>
+        )}
+
+        {finished ? (
+          <div className="rounded-2xl bg-slate-50 dark:bg-slate-900/60 p-4 text-left rise">
+            <SynChips app={app} list={q.w.synonyms} />
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+};
+
+const SynonymPractice = ({ list, app, go }) => {
+  const [form, setForm] = useState('mc');
+  const pool = useMemo(() => list.filter((w) => (w.synonyms || []).length > 0), [list]);
+  if (!pool.length) {
+    return (
+      <Empty
+        icon="link"
+        title="Chưa có từ đồng nghĩa"
+        text="Hãy thêm từ đồng nghĩa khi thêm hoặc sửa từ, hoặc quét ảnh viết tay có ghi từ đồng nghĩa."
+        action={<Btn icon="pencil" onClick={() => go('words')}>Đến kho từ vựng</Btn>}
+      />
+    );
+  }
+  return (
+    <div>
+      <div className="max-w-xl mx-auto mb-5 flex gap-2 flex-wrap">
+        <Chip active={form === 'mc'} onClick={() => setForm('mc')}>Trắc nghiệm</Chip>
+        <Chip active={form === 'type'} onClick={() => setForm('type')}>Tự gõ câu trả lời</Chip>
+        <span className="self-center text-xs text-slate-500 dark:text-slate-400">{pool.length} từ có từ đồng nghĩa</span>
+      </div>
+      <SynRun key={form} pool={pool} allWords={app.words} app={app} form={form} />
+    </div>
+  );
+};
+
 const Practice = ({ app, go }) => {
   const [mode, setMode] = useState('flash');
   const [deck, setDeck] = useState('__all');
@@ -1772,11 +2070,12 @@ const Practice = ({ app, go }) => {
     { id: 'typing', label: 'Luyện gõ từ', icon: 'keyboard' },
     { id: 'listen', label: 'Luyện nghe', icon: 'headphones' },
     { id: 'trans', label: 'Luyện dịch', icon: 'swap' },
+    { id: 'syn', label: 'Đồng nghĩa', icon: 'link' },
   ];
   return (
     <div>
       <PageTitle title="Luyện tập" sub="Chọn một chế độ để ghi nhớ từ vựng lâu hơn." right={<DeckSelect app={app} value={deck} onChange={setDeck} />} />
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-4 p-1 rounded-2xl bg-slate-200/70 dark:bg-slate-800">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 mb-4 p-1 rounded-2xl bg-slate-200/70 dark:bg-slate-800">
         {tabs.map((t) => (
           <button
             key={t.id}
@@ -1803,8 +2102,10 @@ const Practice = ({ app, go }) => {
         <Typing key={deck} list={list} app={app} />
       ) : mode === 'listen' ? (
         <Listening key={deck} list={list} app={app} />
-      ) : (
+      ) : mode === 'trans' ? (
         <Translation key={deck} list={list} app={app} />
+      ) : (
+        <SynonymPractice key={deck} list={list} app={app} go={go} />
       )}
     </div>
   );
@@ -2441,6 +2742,16 @@ function App() {
     setData((d) => ({ ...d, words: d.words.filter((w) => w.id !== id) }));
   }, []);
 
+  const mergeSynonyms = useCallback((items) => {
+    setData((d) => ({
+      ...d,
+      words: d.words.map((w) => {
+        const it = items.find((x) => x.key === w.word.trim().toLowerCase());
+        return it ? { ...w, synonyms: uniqSyn([...(w.synonyms || []), ...it.synonyms], w.word) } : w;
+      }),
+    }));
+  }, []);
+
   const rateWord = useCallback((id, grade) => {
     const t = dayKey();
     setData((d) => {
@@ -2510,6 +2821,7 @@ function App() {
     addWords,
     updateWord,
     deleteWord,
+    mergeSynonyms,
     rateWord,
     finishGame,
     askConfirm,
@@ -2603,7 +2915,7 @@ function App() {
             <WordForm
               app={app}
               onSubmit={(f) => {
-                addWords([{ word: f.word, ipa: f.ipa, pos: f.pos, meaning: f.meaning, example: f.example }], f.deck);
+                addWords([{ word: f.word, ipa: f.ipa, pos: f.pos, meaning: f.meaning, example: f.example, synonyms: f.synonyms }], f.deck);
                 notify(`Đã thêm từ “${f.word}”.`);
                 setAddOpen(null);
               }}
@@ -2621,7 +2933,7 @@ function App() {
             app={app}
             initial={editing}
             onSubmit={(f) => {
-              updateWord(editing.id, { word: f.word, ipa: f.ipa, pos: f.pos, meaning: f.meaning, example: f.example, deck: f.deck });
+              updateWord(editing.id, { word: f.word, ipa: f.ipa, pos: f.pos, meaning: f.meaning, example: f.example, synonyms: f.synonyms, deck: f.deck });
               notify('Đã cập nhật từ.');
               setEditing(null);
             }}
