@@ -57,6 +57,9 @@
 <body>
 <div id="root"></div>
 
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 <script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
 <script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@babel/standalone@7.24.7/babel.min.js"></script>
@@ -382,6 +385,7 @@ const ICONS = {
   zap: '<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>',
   grid: '<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/>',
   link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+  cloud: '<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>',
   headphones: '<path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/>',
   swap: '<path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/>',
   folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
@@ -2590,6 +2594,8 @@ const SettingsPage = ({ app }) => {
         </div>
       </section>
 
+      <CloudPanel app={app} />
+
       <section className={`${CARD} p-5 space-y-4`}>
         <h3 className="font-bold">Phát âm</h3>
         <div className="flex gap-2 flex-wrap">
@@ -2628,6 +2634,514 @@ const SettingsPage = ({ app }) => {
 };
 
 /* ============================== Ứng dụng chính ============================== */
+/* ============================== Tài khoản & đồng bộ đám mây (Firebase) ============================== */
+const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyBnVYbqT2TzeIPfP86sqAXZ_1gWBDGHkKs",
+  authDomain: "hoctuvung-bthoa.firebaseapp.com",
+  projectId: "hoctuvung-bthoa",
+  storageBucket: "hoctuvung-bthoa.firebasestorage.app",
+  messagingSenderId: "986891227772",
+  appId: "1:986891227772:web:a69899d362d1d2e7632ff9"
+};
+const FB_CFG_KEY = 'vocabflow_fbcfg';
+const META_KEY = 'vocabflow_cloudmeta';
+const DEVICE_KEY = 'vocabflow_device';
+
+const getFbConfig = () => {
+  if (FIREBASE_CONFIG) return FIREBASE_CONFIG;
+  try {
+    const raw = localStorage.getItem(FB_CFG_KEY);
+    if (raw) {
+      const c = JSON.parse(raw);
+      if (c && c.apiKey && c.projectId) return c;
+    }
+  } catch (e) {}
+  return null;
+};
+
+const parseFbConfig = (text) => {
+  const out = {};
+  const re = /["']?(\w+)["']?\s*:\s*["']([^"']+)["']/g;
+  let m = re.exec(text);
+  while (m) {
+    out[m[1]] = m[2];
+    m = re.exec(text);
+  }
+  return out.apiKey && out.projectId ? out : null;
+};
+
+const getDeviceId = () => {
+  try {
+    let d = localStorage.getItem(DEVICE_KEY);
+    if (!d) {
+      d = uid();
+      localStorage.setItem(DEVICE_KEY, d);
+    }
+    return d;
+  } catch (e) {
+    return 'device';
+  }
+};
+const readMeta = () => {
+  try {
+    return JSON.parse(localStorage.getItem(META_KEY) || '{}');
+  } catch (e) {
+    return {};
+  }
+};
+const writeMeta = (m) => {
+  try {
+    localStorage.setItem(META_KEY, JSON.stringify(m));
+  } catch (e) {}
+};
+
+const serializeCloud = (d) => JSON.stringify({ words: d.words, decks: d.decks, stats: d.stats, settings: { ...d.settings, geminiKey: '' } });
+
+const isPristine = (d) =>
+  d.stats.points === 0 &&
+  d.stats.days.length === 0 &&
+  (d.words.length === 0 || (d.words.length === 12 && d.words.every((w) => !w.reps && SAMPLE_SYN[String(w.word).trim().toLowerCase()] !== undefined)));
+
+const pickWord = (a, b) => {
+  if ((a.reps || 0) !== (b.reps || 0)) return (a.reps || 0) > (b.reps || 0) ? a : b;
+  return String(a.lastReview || '') >= String(b.lastReview || '') ? a : b;
+};
+
+const mergeData = (local, remote) => {
+  const map = new Map();
+  [...remote.words, ...local.words].forEach((w) => {
+    const k = String(w.word).trim().toLowerCase();
+    const cur = map.get(k);
+    if (!cur) {
+      map.set(k, w);
+      return;
+    }
+    const win = pickWord(cur, w);
+    map.set(k, { ...win, synonyms: uniqSyn([...(cur.synonyms || []), ...(w.synonyms || [])], win.word) });
+  });
+  const ls = local.stats;
+  const rs = remote.stats || {};
+  const bestMatch = [ls.bestMatch, rs.bestMatch].filter((x) => x > 0);
+  return {
+    ...local,
+    words: Array.from(map.values()),
+    decks: Array.from(new Set([...(local.decks || []), ...(remote.decks || [])])),
+    stats: {
+      ...ls,
+      days: Array.from(new Set([...(ls.days || []), ...(rs.days || [])])).sort().slice(-200),
+      points: Math.max(ls.points || 0, rs.points || 0),
+      bestQuiz: Math.max(ls.bestQuiz || 0, rs.bestQuiz || 0),
+      bestScramble: Math.max(ls.bestScramble || 0, rs.bestScramble || 0),
+      bestMatch: bestMatch.length ? Math.min(...bestMatch) : 0,
+    },
+  };
+};
+
+const fbErr = (e) => {
+  const c = e && e.code ? e.code : '';
+  const map = {
+    'auth/invalid-credential': 'Email hoặc mật khẩu không đúng.',
+    'auth/wrong-password': 'Mật khẩu không đúng.',
+    'auth/user-not-found': 'Tài khoản chưa tồn tại. Hãy bấm Tạo tài khoản.',
+    'auth/email-already-in-use': 'Email này đã có tài khoản. Hãy bấm Đăng nhập.',
+    'auth/weak-password': 'Mật khẩu cần ít nhất 6 ký tự.',
+    'auth/invalid-email': 'Email không hợp lệ.',
+    'auth/missing-email': 'Hãy nhập email.',
+    'auth/missing-password': 'Hãy nhập mật khẩu.',
+    'auth/popup-closed-by-user': 'Bạn đã đóng cửa sổ đăng nhập.',
+    'auth/unauthorized-domain': 'Tên miền này chưa được cho phép. Hãy thêm tên miền của trang vào Authentication, Settings, Authorized domains.',
+    'auth/network-request-failed': 'Lỗi mạng. Hãy kiểm tra kết nối.',
+    'auth/operation-not-allowed': 'Chưa bật phương thức đăng nhập này trong Firebase Authentication.',
+    'auth/too-many-requests': 'Thử quá nhiều lần. Hãy đợi một lúc rồi thử lại.',
+    'permission-denied': 'Firestore từ chối quyền ghi. Hãy kiểm tra lại Rules.',
+    unavailable: 'Không kết nối được máy chủ. Hãy kiểm tra mạng.',
+  };
+  return map[c] || (e && e.message) || 'Đã xảy ra lỗi.';
+};
+
+function useCloudSync({ data, setData, notify }) {
+  const [state, setState] = useState({ status: 'nocfg', user: null, msg: '', lastSync: null });
+  const [choice, setChoice] = useState(null);
+  const fb = useRef(null);
+  const docRef = useRef(null);
+  const userRef = useRef(null);
+  const lastJson = useRef('');
+  const dataRef = useRef(data);
+  const readyRef = useRef(false);
+  const unsubRef = useRef(null);
+  const timerRef = useRef(null);
+  const device = useRef(getDeviceId());
+  dataRef.current = data;
+
+  const markSynced = (json, rev) => {
+    lastJson.current = json;
+    writeMeta({ uid: userRef.current ? userRef.current.uid : '', rev, json });
+    setState((s) => ({ ...s, status: 'synced', lastSync: Date.now(), msg: '' }));
+  };
+
+  const pushNow = async (d) => {
+    if (!docRef.current) return;
+    const json = serializeCloud(d);
+    const rev = Date.now();
+    await docRef.current.set({
+      payload: json,
+      rev,
+      device: device.current,
+      email: userRef.current ? userRef.current.email : '',
+      updatedAt: window.firebase.firestore.FieldValue.serverTimestamp(),
+    });
+    markSynced(json, rev);
+  };
+
+  const applyRemote = (rdata, rev) => {
+    const base = defaultData();
+    const cur = dataRef.current;
+    const nd = {
+      ...cur,
+      words: rdata.words,
+      decks: rdata.decks || [],
+      stats: { ...base.stats, ...(rdata.stats || {}) },
+      settings: { ...base.settings, ...(rdata.settings || {}), geminiKey: cur.settings.geminiKey },
+    };
+    dataRef.current = nd;
+    setData(nd);
+    markSynced(serializeCloud(nd), rev);
+  };
+
+  const mergeAndPush = async (local, rdata) => {
+    const nd = mergeData(local, rdata);
+    dataRef.current = nd;
+    setData(nd);
+    await pushNow(nd);
+  };
+
+  const subscribe = () => {
+    if (unsubRef.current) unsubRef.current();
+    unsubRef.current = docRef.current.onSnapshot(
+      (snap) => {
+        if (!snap.exists || snap.metadata.hasPendingWrites) return;
+        const remote = snap.data();
+        if (remote.device === device.current) return;
+        const meta = readMeta();
+        if (remote.rev <= (meta.rev || 0)) return;
+        let rdata;
+        try {
+          rdata = JSON.parse(remote.payload);
+        } catch (e) {
+          return;
+        }
+        const dirty = serializeCloud(dataRef.current) !== lastJson.current;
+        if (dirty) {
+          mergeAndPush(dataRef.current, rdata).catch((e) => setState((s) => ({ ...s, status: 'error', msg: fbErr(e) })));
+        } else {
+          applyRemote(rdata, remote.rev);
+        }
+      },
+      (e) => setState((s) => ({ ...s, status: 'error', msg: fbErr(e) }))
+    );
+  };
+
+  const finishStart = () => {
+    readyRef.current = true;
+    subscribe();
+    if (serializeCloud(dataRef.current) !== lastJson.current) {
+      pushNow(dataRef.current).catch((e) => setState((s) => ({ ...s, status: 'error', msg: fbErr(e) })));
+    }
+  };
+
+  const startSession = async (user) => {
+    userRef.current = { uid: user.uid, email: user.email || '' };
+    readyRef.current = false;
+    setState((s) => ({ ...s, status: 'syncing', user: userRef.current, msg: '' }));
+    try {
+      const ref = fb.current.db.collection('users').doc(user.uid);
+      docRef.current = ref;
+      const snap = await ref.get();
+      const local = dataRef.current;
+      if (!snap.exists) {
+        await pushNow(local);
+        finishStart();
+        return;
+      }
+      const remote = snap.data();
+      const rdata = JSON.parse(remote.payload);
+      const localJson = serializeCloud(local);
+      const meta = readMeta();
+      if (meta.uid === user.uid) {
+        const dirty = meta.json !== localJson;
+        if (remote.rev > (meta.rev || 0)) {
+          if (!dirty) applyRemote(rdata, remote.rev);
+          else await mergeAndPush(local, rdata);
+        } else if (dirty) {
+          await pushNow(local);
+        } else {
+          markSynced(localJson, remote.rev);
+        }
+        finishStart();
+        return;
+      }
+      if (isPristine(local)) {
+        applyRemote(rdata, remote.rev);
+        finishStart();
+        return;
+      }
+      if (localJson === serializeCloud(rdata)) {
+        markSynced(localJson, remote.rev);
+        finishStart();
+        return;
+      }
+      setChoice({ rdata, rev: remote.rev, local });
+      setState((s) => ({ ...s, status: 'synced', msg: 'Cần chọn cách đồng bộ.' }));
+    } catch (e) {
+      setState((s) => ({ ...s, status: 'error', msg: fbErr(e) }));
+    }
+  };
+
+  const stopSession = () => {
+    if (unsubRef.current) unsubRef.current();
+    unsubRef.current = null;
+    docRef.current = null;
+    userRef.current = null;
+    readyRef.current = false;
+    setChoice(null);
+    setState((s) => (s.status === 'nocfg' || s.status === 'nosdk' ? s : { ...s, status: 'signedout', user: null, msg: '' }));
+  };
+
+  useEffect(() => {
+    const cfg = getFbConfig();
+    if (!cfg) {
+      setState((s) => ({ ...s, status: 'nocfg' }));
+      return undefined;
+    }
+    if (!window.firebase) {
+      setState((s) => ({ ...s, status: 'nosdk', msg: 'Không tải được thư viện Firebase. Hãy kiểm tra kết nối mạng rồi tải lại trang.' }));
+      return undefined;
+    }
+    try {
+      if (!window.firebase.apps.length) window.firebase.initializeApp(cfg);
+      fb.current = { auth: window.firebase.auth(), db: window.firebase.firestore() };
+    } catch (e) {
+      setState((s) => ({ ...s, status: 'error', msg: 'Cấu hình Firebase không hợp lệ.' }));
+      return undefined;
+    }
+    setState((s) => ({ ...s, status: 'signedout' }));
+    const off = fb.current.auth.onAuthStateChanged((user) => {
+      if (user) startSession(user);
+      else stopSession();
+    });
+    return () => {
+      off();
+      if (unsubRef.current) unsubRef.current();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!readyRef.current || !docRef.current) return undefined;
+    if (serializeCloud(data) === lastJson.current) return undefined;
+    timerRef.current = setTimeout(() => {
+      pushNow(dataRef.current).catch((e) => setState((s) => ({ ...s, status: 'error', msg: fbErr(e) })));
+    }, 1500);
+    return () => clearTimeout(timerRef.current);
+  }, [data]);
+
+  useEffect(() => {
+    const h = () => {
+      if (document.visibilityState === 'hidden' && readyRef.current && docRef.current && serializeCloud(dataRef.current) !== lastJson.current) {
+        pushNow(dataRef.current).catch(() => {});
+      }
+    };
+    document.addEventListener('visibilitychange', h);
+    return () => document.removeEventListener('visibilitychange', h);
+  }, []);
+
+  const run = async (fn) => {
+    try {
+      await fn();
+    } catch (e) {
+      const msg = fbErr(e);
+      setState((s) => ({ ...s, msg }));
+      notify(msg);
+    }
+  };
+
+  const resolveChoice = async (kind) => {
+    const c = choice;
+    if (!c) return;
+    setChoice(null);
+    try {
+      if (kind === 'cloud') applyRemote(c.rdata, c.rev);
+      else if (kind === 'merge') await mergeAndPush(dataRef.current, c.rdata);
+      else await pushNow(dataRef.current);
+      finishStart();
+    } catch (e) {
+      setState((s) => ({ ...s, status: 'error', msg: fbErr(e) }));
+    }
+  };
+
+  return {
+    state,
+    choice,
+    resolveChoice,
+    signIn: (email, pw) => run(() => fb.current.auth.signInWithEmailAndPassword(email.trim(), pw)),
+    signUp: (email, pw) => run(() => fb.current.auth.createUserWithEmailAndPassword(email.trim(), pw)),
+    google: () =>
+      run(async () => {
+        const p = new window.firebase.auth.GoogleAuthProvider();
+        try {
+          await fb.current.auth.signInWithPopup(p);
+        } catch (e) {
+          if (e && (e.code === 'auth/popup-blocked' || e.code === 'auth/operation-not-supported-in-this-environment')) await fb.current.auth.signInWithRedirect(p);
+          else throw e;
+        }
+      }),
+    resetPassword: (email) =>
+      run(async () => {
+        if (!email.trim()) throw { code: 'auth/missing-email' };
+        await fb.current.auth.sendPasswordResetEmail(email.trim());
+        notify('Đã gửi email đặt lại mật khẩu. Hãy kiểm tra hộp thư.');
+      }),
+    signOut: () =>
+      run(async () => {
+        if (readyRef.current && docRef.current && serializeCloud(dataRef.current) !== lastJson.current) await pushNow(dataRef.current);
+        await fb.current.auth.signOut();
+      }),
+    syncNow: () =>
+      run(async () => {
+        if (!docRef.current) return;
+        const snap = await docRef.current.get();
+        if (snap.exists) {
+          const remote = snap.data();
+          const meta = readMeta();
+          if (remote.rev > (meta.rev || 0) && remote.device !== device.current) {
+            const rdata = JSON.parse(remote.payload);
+            await mergeAndPush(dataRef.current, rdata);
+            notify('Đã đồng bộ và gộp dữ liệu mới nhất.');
+            return;
+          }
+        }
+        await pushNow(dataRef.current);
+        notify('Đã sao lưu dữ liệu lên tài khoản.');
+      }),
+    saveConfig: (text) => {
+      const cfg = parseFbConfig(text);
+      if (!cfg) {
+        notify('Không đọc được cấu hình. Hãy dán đủ đoạn firebaseConfig (có apiKey và projectId).');
+        return;
+      }
+      try {
+        localStorage.setItem(FB_CFG_KEY, JSON.stringify(cfg));
+      } catch (e) {}
+      window.location.reload();
+    },
+    clearConfig: () => {
+      try {
+        localStorage.removeItem(FB_CFG_KEY);
+      } catch (e) {}
+      window.location.reload();
+    },
+  };
+}
+
+const CloudBadge = ({ cloud, onClick, compact = false }) => {
+  const st = cloud.state;
+  if (st.status === 'nocfg' || st.status === 'nosdk') return null;
+  const map = {
+    signedout: ['Chưa đăng nhập', 'text-slate-500 dark:text-slate-400'],
+    syncing: ['Đang đồng bộ…', 'text-amber-600 dark:text-amber-400'],
+    synced: ['Đã đồng bộ', 'text-emerald-600 dark:text-emerald-400'],
+    error: ['Lỗi đồng bộ', 'text-rose-600 dark:text-rose-400'],
+  };
+  const [label, cls] = map[st.status] || map.signedout;
+  return (
+    <button type="button" onClick={onClick} aria-label={`Đồng bộ: ${label}`} className={`flex items-center gap-2 rounded-xl text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 ${compact ? 'p-2' : 'px-3 py-2 w-full'} ${cls}`}>
+      <Icon n="cloud" size={compact ? 20 : 17} />
+      {compact ? null : <span className="truncate">{st.user ? st.user.email : label}</span>}
+    </button>
+  );
+};
+
+const FIRESTORE_RULES = `rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{uid} {
+      allow read, write: if request.auth != null && request.auth.uid == uid;
+    }
+  }
+}`;
+
+const CloudPanel = ({ app }) => {
+  const c = app.cloud;
+  const st = c.state;
+  const [email, setEmail] = useState('');
+  const [pw, setPw] = useState('');
+  const [cfgText, setCfgText] = useState('');
+  const time = st.lastSync ? new Date(st.lastSync).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) : '';
+
+  return (
+    <section className={`${CARD} p-5 space-y-4`}>
+      <h3 className="font-bold flex items-center gap-2">
+        <Icon n="cloud" size={18} className="text-teal-600" /> Tài khoản và đồng bộ
+      </h3>
+
+      {st.status === 'nocfg' ? (
+        <div className="space-y-3 text-sm">
+          <p className="text-slate-600 dark:text-slate-300">Để dữ liệu theo tài khoản email và dùng được trên mọi thiết bị, hãy kết nối Firebase (miễn phí). Dán đoạn <b>firebaseConfig</b> lấy từ Firebase Console vào ô dưới đây:</p>
+          <textarea id="fb-config" className={`${INPUT} font-mono min-h-28`} value={cfgText} onChange={(e) => setCfgText(e.target.value)} placeholder={'const firebaseConfig = {\n  apiKey: "...",\n  authDomain: "...",\n  projectId: "...",\n  appId: "..."\n};'} />
+          <Btn onClick={() => c.saveConfig(cfgText)} disabled={!cfgText.trim()} icon="check">Lưu cấu hình</Btn>
+          <p className="text-xs text-slate-500 dark:text-slate-400">Cấu hình dán ở đây chỉ lưu trên thiết bị này. Để mọi thiết bị đều tự có, hãy nhúng cấu hình vào file index.html (biến FIREBASE_CONFIG).</p>
+          <details className="rounded-xl bg-slate-50 dark:bg-slate-900/60 p-3">
+            <summary className="cursor-pointer font-semibold">Quy tắc Firestore cần dán vào Rules</summary>
+            <pre className="text-xs whitespace-pre-wrap mt-2 select-all">{FIRESTORE_RULES}</pre>
+          </details>
+        </div>
+      ) : null}
+
+      {st.status === 'nosdk' ? <p className="text-sm text-rose-600 dark:text-rose-400">{st.msg}</p> : null}
+
+      {st.status === 'signedout' || (st.status === 'error' && !st.user) ? (
+        <div className="space-y-3">
+          <p className="text-sm text-slate-600 dark:text-slate-300">Đăng nhập để sao lưu và đồng bộ từ vựng, điểm số, chuỗi ngày học và lịch ôn tập giữa các thiết bị.</p>
+          <div className="grid sm:grid-cols-2 gap-3">
+            <Field label="Email">
+              <input id="cloud-email" type="email" className={INPUT} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="ten@email.com" autoComplete="email" />
+            </Field>
+            <Field label="Mật khẩu (tối thiểu 6 ký tự)">
+              <input id="cloud-pw" type="password" className={INPUT} value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="current-password" />
+            </Field>
+          </div>
+          <div className="flex gap-2 flex-wrap">
+            <Btn onClick={() => c.signIn(email, pw)} disabled={!email.trim() || !pw} icon="check">Đăng nhập</Btn>
+            <Btn variant="soft" onClick={() => c.signUp(email, pw)} disabled={!email.trim() || !pw} icon="plus">Tạo tài khoản</Btn>
+            <Btn variant="outline" onClick={() => c.google()}>Đăng nhập bằng Google</Btn>
+          </div>
+          <button type="button" onClick={() => c.resetPassword(email)} className="text-sm font-semibold text-teal-700 dark:text-teal-300 hover:underline">Quên mật khẩu?</button>
+          {st.msg ? <p className="text-sm text-rose-600 dark:text-rose-400">{st.msg}</p> : null}
+        </div>
+      ) : null}
+
+      {st.user ? (
+        <div className="space-y-3">
+          <div className="rounded-xl bg-teal-50 dark:bg-teal-500/10 p-3 text-sm">
+            <p className="font-semibold break-all">{st.user.email}</p>
+            <p className={st.status === 'error' ? 'text-rose-600 dark:text-rose-400' : 'text-slate-600 dark:text-slate-300'}>
+              {st.status === 'syncing' ? 'Đang đồng bộ…' : st.status === 'error' ? st.msg : `Đã đồng bộ${time ? ` lúc ${time}` : ''}. Mọi thay đổi được lưu tự động.`}
+            </p>
+          </div>
+          <div className="flex gap-2 flex-wrap">
+            <Btn variant="soft" icon="refresh" onClick={() => c.syncNow()}>Đồng bộ ngay</Btn>
+            <Btn variant="outline" onClick={() => c.signOut()}>Đăng xuất</Btn>
+          </div>
+          <p className="text-xs text-slate-500 dark:text-slate-400">Gemini API Key không được đưa lên đám mây, mỗi thiết bị cần nhập một lần.</p>
+        </div>
+      ) : null}
+
+      {st.status !== 'nocfg' && getFbConfig() && !FIREBASE_CONFIG ? (
+        <button type="button" onClick={() => app.askConfirm('Xóa cấu hình Firebase đã lưu trên thiết bị này?', c.clearConfig)} className="text-xs font-semibold text-slate-500 hover:text-rose-600">Xóa cấu hình Firebase trên thiết bị này</button>
+      ) : null}
+    </section>
+  );
+};
+
 const NAV = [
   { id: 'home', label: 'Trang chủ', icon: 'home' },
   { id: 'words', label: 'Từ vựng', icon: 'book' },
@@ -2697,6 +3211,8 @@ function App() {
     clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setToast(''), 3200);
   }, []);
+
+  const cloud = useCloudSync({ data, setData, notify });
 
   const speak = useCallback((text, rate) => {
     const ok = speakText(text, data.settings.accent, typeof rate === 'number' ? rate : data.settings.rate);
@@ -2817,6 +3333,7 @@ function App() {
     sampleInfo,
     sampleRef,
     notify,
+    cloud,
     speak,
     markStudied,
     addPoints,
@@ -2866,7 +3383,8 @@ function App() {
             {n.id === 'review' && due > 0 ? <span className="min-w-[1.5rem] text-center text-xs font-bold rounded-full bg-amber-500 text-white px-1.5 py-0.5">{due}</span> : null}
           </button>
         ))}
-        <div className="mt-auto">
+        <div className="mt-auto space-y-1">
+          <CloudBadge cloud={cloud} onClick={() => setTab('settings')} />
           <button type="button" onClick={() => setSetting('theme', isDark ? 'light' : 'dark')} className="w-full flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800">
             <Icon n={isDark ? 'sun' : 'moon'} size={19} /> {isDark ? 'Chế độ sáng' : 'Chế độ tối'}
           </button>
@@ -2878,9 +3396,12 @@ function App() {
           <span className="w-8 h-8 rounded-lg bg-teal-600 text-white flex items-center justify-center"><Icon n="book" size={18} /></span>
           <span className="font-extrabold tracking-tight">VocabFlow</span>
         </div>
-        <button type="button" aria-label="Đổi giao diện sáng tối" onClick={() => setSetting('theme', isDark ? 'light' : 'dark')} className="p-2 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800">
+        <div className="flex items-center">
+          <CloudBadge cloud={cloud} compact onClick={() => setTab('settings')} />
+          <button type="button" aria-label="Đổi giao diện sáng tối" onClick={() => setSetting('theme', isDark ? 'light' : 'dark')} className="p-2 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800">
           <Icon n={isDark ? 'sun' : 'moon'} size={20} />
         </button>
+        </div>
       </header>
 
       <main className="flex-1 min-w-0 overflow-y-auto">
@@ -2962,6 +3483,20 @@ function App() {
             >
               Đồng ý
             </Btn>
+          </div>
+        </Modal>
+      ) : null}
+
+      {cloud.choice ? (
+        <Modal title="Đồng bộ dữ liệu" onClose={() => {}}>
+          <p className="text-sm mb-1">Tài khoản này đã có dữ liệu trên đám mây, và thiết bị này cũng đang có dữ liệu riêng.</p>
+          <p className="text-sm text-slate-500 dark:text-slate-400 mb-4">
+            Thiết bị này: <b>{cloud.choice.local.words.length}</b> từ. Tài khoản: <b>{cloud.choice.rdata.words.length}</b> từ.
+          </p>
+          <div className="space-y-2">
+            <Btn className="w-full" icon="refresh" onClick={() => cloud.resolveChoice('merge')}>Gộp cả hai (khuyên dùng)</Btn>
+            <Btn className="w-full" variant="soft" icon="download" onClick={() => cloud.resolveChoice('cloud')}>Dùng dữ liệu của tài khoản</Btn>
+            <Btn className="w-full" variant="outline" icon="upload" onClick={() => cloud.resolveChoice('local')}>Giữ dữ liệu thiết bị này (ghi đè tài khoản)</Btn>
           </div>
         </Modal>
       ) : null}
