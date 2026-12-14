@@ -1264,6 +1264,11 @@ const Review = ({ app, go }) => {
   const [status, setStatus] = useState('ask');
   const [showMc, setShowMc] = useState(false);
   const [picked, setPicked] = useState(null);
+  const [synHit, setSynHit] = useState(false);
+  const [chal, setChal] = useState('');
+  const [chalRes, setChalRes] = useState(null);
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [quickVal, setQuickVal] = useState('');
   const inputRef = useRef(null);
   const [stat, setStat] = useState({ done: 0, forgot: 0 });
   const startTotal = useRef(queue.length);
@@ -1316,6 +1321,37 @@ const Review = ({ app, go }) => {
     setStatus('ask');
     setShowMc(false);
     setPicked(null);
+    setSynHit(false);
+    setChal('');
+    setChalRes(null);
+    setQuickOpen(false);
+    setQuickVal('');
+  };
+
+  const submitChal = (e) => {
+    e.preventDefault();
+    if (!w || chalRes || !chal.trim()) return;
+    const known = (w.synonyms || []).map(normAns);
+    const typed = uniqSyn(splitSyn(chal), '');
+    const hit = typed.filter((t) => known.includes(normAns(t)));
+    const wrong = typed.filter((t) => !known.includes(normAns(t)));
+    const hitKeys = hit.map(normAns);
+    const missing = (w.synonyms || []).filter((x) => !hitKeys.includes(normAns(x)));
+    if (hit.length) app.addPoints(2);
+    setChalRes({ hit, wrong, missing });
+  };
+
+  const saveQuick = (e) => {
+    e.preventDefault();
+    if (!w) return;
+    const add = splitSyn(quickVal);
+    if (!add.length) return;
+    const before = (w.synonyms || []).length;
+    const merged = uniqSyn([...(w.synonyms || []), ...add], w.word);
+    app.updateWord(w.id, { synonyms: merged });
+    setQuickVal('');
+    setQuickOpen(false);
+    app.notify(merged.length > before ? `Đã thêm ${merged.length - before} từ đồng nghĩa cho “${w.word}”.` : 'Các từ này đã có sẵn trong danh sách đồng nghĩa.');
   };
 
   const answered = (st) => {
@@ -1332,8 +1368,11 @@ const Review = ({ app, go }) => {
   const submitTyped = (e) => {
     e.preventDefault();
     if (!w || flipped || !val.trim()) return;
-    const ok = dir === 'en-vi' ? meaningCandidates(w.meaning).includes(normAns(val)) : normAns(val) === normAns(w.word);
-    if (ok) {
+    const nv = normAns(val);
+    const mainOk = dir === 'en-vi' ? meaningCandidates(w.meaning).includes(nv) : nv === normAns(w.word);
+    const synOk = dir === 'vi-en' && !mainOk && (w.synonyms || []).map(normAns).includes(nv);
+    if (mainOk || synOk) {
+      setSynHit(synOk);
       answered('right');
     } else {
       setStatus('retry');
@@ -1457,7 +1496,8 @@ const Review = ({ app, go }) => {
 
         <div className="min-h-[1.5rem] text-sm font-semibold">
           {status === 'retry' ? <span className="text-rose-600 dark:text-rose-400">Chưa đúng, hãy thử lại hoặc bấm “Hiện 4 đáp án”.</span> : null}
-          {status === 'right' ? <span className="text-emerald-600 dark:text-emerald-400">Chính xác!</span> : null}
+          {status === 'right' && !synHit ? <span className="text-emerald-600 dark:text-emerald-400">Chính xác!</span> : null}
+          {status === 'right' && synHit ? <span className="text-emerald-600 dark:text-emerald-400">Đúng từ đồng nghĩa! Từ chính của thẻ này là: {w.word}</span> : null}
           {status === 'wrong' ? <span className="text-rose-600 dark:text-rose-400">Chưa đúng. Đáp án: {answerText}</span> : null}
           {status === 'shown' ? <span className="text-amber-600 dark:text-amber-400">Đáp án: {answerText}</span> : null}
         </div>
@@ -1476,9 +1516,49 @@ const Review = ({ app, go }) => {
               {w.ipa ? <p className="ipa text-slate-500 dark:text-slate-400">{w.ipa}</p> : null}
               <p className="font-semibold">{w.meaning}</p>
               {w.example ? <p className="text-sm italic text-slate-500 dark:text-slate-400">{w.example}</p> : null}
-              <SynChips app={app} list={w.synonyms} />
+              <div className="flex items-center gap-2 flex-wrap">
+                <SynChips app={app} list={w.synonyms} />
+                <button
+                  type="button"
+                  onClick={() => setQuickOpen((o) => !o)}
+                  className="rounded-full px-2.5 py-1 text-xs font-semibold border border-dashed border-teal-500 text-teal-700 dark:text-teal-300 hover:bg-teal-100 dark:hover:bg-teal-500/20"
+                >
+                  + Thêm từ đồng nghĩa
+                </button>
+              </div>
+              {quickOpen ? (
+                <form onSubmit={saveQuick} className="flex gap-2 pt-1">
+                  <input id="review-quick-syn" autoFocus className={`${INPUT} flex-1 min-w-0`} value={quickVal} onChange={(e) => setQuickVal(e.target.value)} placeholder="vd: achieve, complete" autoComplete="off" autoCapitalize="off" spellCheck={false} />
+                  <button type="submit" disabled={!quickVal.trim()} className={`shrink-0 inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold disabled:opacity-50 ${VARIANTS.primary}`}>Lưu</button>
+                </form>
+              ) : null}
             </div>
             <p className="text-center text-xs text-slate-500 dark:text-slate-400 mb-2">{status === 'right' ? 'Gợi ý: chọn Tốt hoặc Dễ.' : 'Gợi ý: chọn Quên hoặc Khó.'}</p>
+            {(w.synonyms || []).length > 0 ? (
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-700 p-3 mb-3 space-y-2 text-left">
+                <label htmlFor="review-syn-input" className="block text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  Thử thách: Gõ thêm từ đồng nghĩa (cách nhau dấu phẩy, không bắt buộc)
+                </label>
+                <form onSubmit={submitChal} className="flex gap-2">
+                  <input id="review-syn-input" className={`${INPUT} flex-1 min-w-0`} value={chal} onChange={(e) => setChal(e.target.value)} disabled={!!chalRes} placeholder="vd: achieve, complete" autoComplete="off" autoCapitalize="off" spellCheck={false} />
+                  <button type="submit" disabled={!!chalRes || !chal.trim()} className={`shrink-0 inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold disabled:opacity-50 ${VARIANTS.primary}`}>Kiểm tra</button>
+                </form>
+                {chalRes ? (
+                  <div className="space-y-1.5 text-sm rise">
+                    <div className="flex flex-wrap gap-1.5">
+                      {chalRes.hit.map((t) => (
+                        <span key={`h-${t}`} className="rounded-full px-2.5 py-1 text-xs font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200">{t}</span>
+                      ))}
+                      {chalRes.wrong.map((t) => (
+                        <span key={`w-${t}`} className="rounded-full px-2.5 py-1 text-xs font-bold bg-rose-100 text-rose-800 dark:bg-rose-500/20 dark:text-rose-200 line-through">{t}</span>
+                      ))}
+                    </div>
+                    {chalRes.hit.length ? <p className="font-semibold text-emerald-700 dark:text-emerald-300">Đúng {chalRes.hit.length} từ. Thưởng +2 điểm!</p> : <p className="text-slate-500 dark:text-slate-400">Chưa có từ nào khớp.</p>}
+                    {chalRes.missing.length ? <p className="text-slate-600 dark:text-slate-300">Các từ đồng nghĩa còn lại: <b>{chalRes.missing.join(', ')}</b></p> : <p className="text-slate-600 dark:text-slate-300">Bạn đã gõ đủ tất cả từ đồng nghĩa.</p>}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
             <p className="text-center text-sm text-slate-500 dark:text-slate-400 mb-2">Bạn nhớ từ này đến mức nào? (phím 1, 2, 3, 4)</p>
             <div className="grid grid-cols-4 gap-2">
               {GRADES.map((g, gi) => {
@@ -1862,6 +1942,7 @@ const TransRun = ({ list, app, dir, form }) => {
   const [i, setI] = useState(0);
   const [val, setVal] = useState('');
   const [picked, setPicked] = useState(null);
+  const [synHit, setSynHit] = useState(false);
   const [status, setStatus] = useState('idle');
   const [ok, setOk] = useState(0);
   const [fin, setFin] = useState(false);
@@ -1939,7 +2020,10 @@ const TransRun = ({ list, app, dir, form }) => {
     }
     if (!val.trim()) return;
     const cands = enVi ? meaningCandidates(q.w.meaning) : [normAns(q.w.word)];
-    if (cands.includes(normAns(val))) {
+    const mainOk = cands.includes(normAns(val));
+    const synOk = !enVi && !mainOk && (q.w.synonyms || []).map(normAns).includes(normAns(val));
+    if (mainOk || synOk) {
+      setSynHit(synOk);
       setStatus('right');
       award();
     } else {
@@ -1999,7 +2083,8 @@ const TransRun = ({ list, app, dir, form }) => {
               spellCheck={false}
             />
             <div className="min-h-[1.5rem] text-sm font-semibold">
-              {status === 'right' ? <span className="text-emerald-600 dark:text-emerald-400">Chính xác!</span> : null}
+              {status === 'right' && !synHit ? <span className="text-emerald-600 dark:text-emerald-400">Chính xác!</span> : null}
+              {status === 'right' && synHit ? <span className="text-emerald-600 dark:text-emerald-400">Đúng từ đồng nghĩa! Từ chính của thẻ này là: {q.w.word}</span> : null}
               {status === 'retry' ? <span className="text-rose-600 dark:text-rose-400">Chưa đúng, hãy thử lại.</span> : null}
               {status === 'shown' ? <span className="text-amber-600 dark:text-amber-400">Đáp án: {answer}</span> : null}
               {status === 'right' && enVi && normAns(val) !== normAns(q.w.meaning) ? <span className="block text-xs font-medium text-slate-500 mt-1">Nghĩa đầy đủ: {q.w.meaning}</span> : null}
