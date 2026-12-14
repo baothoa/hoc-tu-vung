@@ -242,6 +242,8 @@ const defaultData = () => ({
   decks: ['Cuộc sống', 'Công việc', 'Du lịch'],
   settings: { theme: null, accent: 'en-US', rate: 1, geminiKey: '' },
   stats: { days: [], points: 0, bestQuiz: 0, bestMatch: 0, bestScramble: 0 },
+  savedListening: [],
+  savedPassages: [],
 });
 
 const loadData = () => {
@@ -266,6 +268,8 @@ const loadData = () => {
             return st;
           })(),
           stats: { ...base.stats, ...(d.stats || {}) },
+          savedListening: Array.isArray(d.savedListening) ? d.savedListening.slice(0, 15) : [],
+          savedPassages: Array.isArray(d.savedPassages) ? d.savedPassages.slice(0, 15) : [],
         };
       }
     }
@@ -723,6 +727,17 @@ const Dashboard = ({ app, go }) => {
 };
 
 /* ============================== Form từ vựng ============================== */
+const buildWordPrompt = (word) =>
+  `You are an English-Vietnamese dictionary for TOEIC learners. Fill in the dictionary entry for the English word or phrase "${word}".
+Rules:
+- "ipa": US IPA transcription between slashes.
+- "pos": exactly one of n, v, adj, adv, prep, conj, pron, phr.
+- "meaning": concise Vietnamese meaning with full diacritics, choosing the sense most common in workplace and business (TOEIC) contexts; separate several meanings with commas.
+- "example": one short English example sentence (at most 14 words) in a TOEIC office or business context that uses the word.
+- "synonyms": 2 or 3 common English synonyms as an array of strings, not including the word itself.
+- Return ONLY valid JSON, with no markdown, in this format:
+{"ipa":"/əˈkɑːmplɪʃ/","pos":"v","meaning":"hoàn thành, đạt được","example":"The team accomplished the goal ahead of schedule.","synonyms":["achieve","complete"]}`;
+
 const WordForm = ({ app, initial, onSubmit, submitText = 'Lưu từ' }) => {
   const [f, setF] = useState(() => ({
     word: '',
@@ -735,7 +750,41 @@ const WordForm = ({ app, initial, onSubmit, submitText = 'Lưu từ' }) => {
     ...initial,
   }));
   const [newDeck, setNewDeck] = useState('');
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiErr, setAiErr] = useState('');
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const aiFill = async () => {
+    const w = f.word.trim();
+    if (!w) {
+      setAiErr('Hãy nhập từ tiếng Anh trước rồi bấm “Điền nhanh bằng AI”.');
+      return;
+    }
+    const provider = app.sampleInfo.ok ? 'claude' : 'gemini';
+    if (provider === 'gemini' && !(app.data.settings.geminiKey || '').trim()) {
+      setAiErr('Chưa có Gemini API Key. Hãy nhập khóa trong Cài đặt rồi thử lại.');
+      return;
+    }
+    setAiErr('');
+    setAiLoading(true);
+    try {
+      const raw = extractJson(await aiText(app, provider, buildWordPrompt(w), 0.3));
+      const pos = String(raw.pos || '').trim().toLowerCase().replace(/\.$/, '');
+      const syn = uniqSyn(splitSyn(raw.synonyms), w).slice(0, 3);
+      setF((prev) => ({
+        ...prev,
+        ipa: String(raw.ipa || '').trim() || prev.ipa,
+        pos: pos || prev.pos,
+        meaning: String(raw.meaning || '').trim() || prev.meaning,
+        example: String(raw.example || '').trim() || prev.example,
+        synText: syn.length ? syn.join(', ') : prev.synText,
+      }));
+      app.notify('Đã điền nhanh bằng AI. Hãy kiểm tra lại trước khi lưu.');
+    } catch (e) {
+      setAiErr(e && e.message ? e.message : 'Không điền được bằng AI. Hãy thử lại.');
+    } finally {
+      setAiLoading(false);
+    }
+  };
   const submit = (e) => {
     e.preventDefault();
     const deck = newDeck.trim() || f.deck;
@@ -748,9 +797,17 @@ const WordForm = ({ app, initial, onSubmit, submitText = 'Lưu từ' }) => {
   return (
     <form onSubmit={submit} className="space-y-3">
       <div className="grid sm:grid-cols-2 gap-3">
-        <Field label="Từ tiếng Anh *">
-          <input id="wf-word" className={INPUT} value={f.word} onChange={set('word')} placeholder="vd: accomplish" autoComplete="off" />
-        </Field>
+        <div className="sm:col-span-2">
+          <Field label="Từ tiếng Anh *">
+            <div className="flex gap-2 flex-wrap sm:flex-nowrap">
+              <input id="wf-word" className={`${INPUT} flex-1 min-w-0`} value={f.word} onChange={set('word')} placeholder="vd: accomplish" autoComplete="off" />
+              <Btn variant="soft" icon="sparkles" onClick={aiFill} disabled={aiLoading} className="shrink-0">
+                {aiLoading ? 'Đang điền…' : 'Điền nhanh bằng AI'}
+              </Btn>
+            </div>
+          </Field>
+          {aiErr ? <div className="mt-2 rounded-xl bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-300 text-sm p-3">{aiErr}</div> : null}
+        </div>
         <Field label="Phiên âm IPA">
           <input id="wf-ipa" className={`${INPUT} ipa`} value={f.ipa} onChange={set('ipa')} placeholder="/əˈkɑːmplɪʃ/" autoComplete="off" />
         </Field>
@@ -1203,10 +1260,50 @@ const Review = ({ app, go }) => {
   const [queue, setQueue] = useState(() => shuffle(app.words.filter((w) => w.nextReview <= app.today).map((w) => w.id)));
   const [idx, setIdx] = useState(0);
   const [flipped, setFlipped] = useState(false);
+  const [val, setVal] = useState('');
+  const [status, setStatus] = useState('ask');
+  const [showMc, setShowMc] = useState(false);
+  const [picked, setPicked] = useState(null);
+  const inputRef = useRef(null);
   const [stat, setStat] = useState({ done: 0, forgot: 0 });
   const startTotal = useRef(queue.length);
 
   const w = app.words.find((x) => x.id === queue[idx]);
+
+  const dir = useMemo(() => (Math.random() < 0.5 ? 'en-vi' : 'vi-en'), [idx]);
+  const answerText = w ? (dir === 'en-vi' ? w.meaning : w.word) : '';
+  const options = useMemo(() => {
+    if (!w) return [];
+    const key = dir === 'en-vi' ? 'meaning' : 'word';
+    const others = shuffle([...new Set(app.words.filter((x) => x.id !== w.id && x[key] !== w[key]).map((x) => x[key]))]).slice(0, 3);
+    return shuffle([w[key], ...others]);
+  }, [idx, dir]);
+
+  useEffect(() => {
+    if (!flipped && !showMc && inputRef.current) inputRef.current.focus();
+  }, [idx, flipped, showMc]);
+
+  useEffect(() => {
+    const h = (e) => {
+      if (app.modalOpen || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      const el = e.target;
+      const tag = (el && el.tagName) || '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const k = e.key;
+      if (k === ' ' || k === 'Enter') {
+        const inReview = el && el.closest && el.closest('[data-review]');
+        if (inReview && (tag === 'BUTTON' || (el.getAttribute && el.getAttribute('role') === 'button'))) return;
+        if (!w || flipped) return;
+        e.preventDefault();
+        reveal();
+      } else if (flipped && w && ['1', '2', '3', '4'].includes(k)) {
+        e.preventDefault();
+        rate(GRADES[Number(k) - 1].id);
+      }
+    };
+    window.addEventListener('keydown', h);
+    return () => window.removeEventListener('keydown', h);
+  });
 
   const rate = (grade) => {
     if (!w) return;
@@ -1215,6 +1312,39 @@ const Review = ({ app, go }) => {
     setStat((s) => ({ done: s.done + 1, forgot: s.forgot + (grade === 'forgot' ? 1 : 0) }));
     setIdx((i) => i + 1);
     setFlipped(false);
+    setVal('');
+    setStatus('ask');
+    setShowMc(false);
+    setPicked(null);
+  };
+
+  const answered = (st) => {
+    setStatus(st);
+    setFlipped(true);
+    app.speak(w.word);
+  };
+
+  const reveal = () => {
+    if (!w || flipped) return;
+    answered('shown');
+  };
+
+  const submitTyped = (e) => {
+    e.preventDefault();
+    if (!w || flipped || !val.trim()) return;
+    const ok = dir === 'en-vi' ? meaningCandidates(w.meaning).includes(normAns(val)) : normAns(val) === normAns(w.word);
+    if (ok) {
+      answered('right');
+    } else {
+      setStatus('retry');
+      setTimeout(() => setStatus((st) => (st === 'retry' ? 'ask' : st)), 500);
+    }
+  };
+
+  const chooseMc = (opt) => {
+    if (!w || flipped) return;
+    setPicked(opt);
+    answered(opt === answerText ? 'right' : 'wrong');
   };
 
   if (startTotal.current === 0) {
@@ -1260,26 +1390,102 @@ const Review = ({ app, go }) => {
   const pct = Math.round((idx / queue.length) * 100);
 
   return (
-    <div className="max-w-xl mx-auto">
+    <div className="max-w-xl mx-auto" data-review="1">
       <PageTitle title="Ôn tập chống quên" sub={`Còn ${queue.length - idx} lượt trong phiên này`} />
       <div className="h-2 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden mb-5">
         <div className="h-full bg-teal-600 transition-all" style={{ width: `${pct}%` }} />
       </div>
-      <FlipCard w={w} flipped={flipped} onFlip={() => setFlipped((f) => !f)} app={app} tall />
+      <div className={`${CARD} p-6 sm:p-8 text-center space-y-4 ${status === 'retry' ? 'shake' : ''}`}>
+        <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">{dir === 'en-vi' ? 'Nghĩa tiếng Việt của từ này là gì?' : 'Gõ từ tiếng Anh có nghĩa'}</p>
+        {dir === 'en-vi' ? (
+          <>
+            <div className="flex items-center justify-center gap-3">
+              <h2 className="text-3xl sm:text-4xl font-extrabold break-words">{w.word}</h2>
+              <SpeakBtn app={app} text={w.word} />
+            </div>
+            {w.ipa ? <p className="ipa text-slate-500 dark:text-slate-400 -mt-2">{w.ipa}</p> : null}
+          </>
+        ) : (
+          <>
+            <h2 className="text-2xl sm:text-3xl font-extrabold break-words">{w.meaning}</h2>
+            {w.pos ? <span className="inline-block text-xs font-bold rounded-full bg-slate-100 dark:bg-slate-700 px-3 py-1">{w.pos}</span> : null}
+          </>
+        )}
+
+        {showMc ? (
+          <div className="grid gap-2.5 text-left">
+            {options.map((opt) => {
+              const isAns = opt === answerText;
+              let cls = 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-teal-500';
+              if (flipped) {
+                if (isAns) cls = 'border-emerald-500 bg-emerald-50 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 pop';
+                else if (opt === picked) cls = 'border-rose-500 bg-rose-50 dark:bg-rose-500/15 text-rose-800 dark:text-rose-200 shake';
+                else cls = 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 opacity-50';
+              }
+              return (
+                <button key={opt} type="button" disabled={flipped} onClick={() => chooseMc(opt)} className={`w-full rounded-2xl border-2 px-4 py-3.5 font-semibold transition ${cls}`}>
+                  {opt}
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <form onSubmit={submitTyped} className="space-y-3">
+            <input
+              id="review-input"
+              ref={inputRef}
+              className={`${INPUT} !text-lg text-center ${status === 'retry' ? '!border-rose-500' : ''} ${status === 'right' ? '!border-emerald-500 !bg-emerald-50 dark:!bg-emerald-500/10' : ''}`}
+              value={val}
+              onChange={(e) => setVal(e.target.value)}
+              disabled={flipped}
+              placeholder={dir === 'en-vi' ? 'Gõ nghĩa tiếng Việt…' : 'Gõ từ tiếng Anh…'}
+              autoComplete="off"
+              autoCapitalize="off"
+              spellCheck={false}
+            />
+            {!flipped ? (
+              <div className="flex gap-2 justify-center flex-wrap">
+                <button type="submit" className={`inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold ${VARIANTS.primary}`}>
+                  <Icon n="check" size={18} /> Kiểm tra
+                </button>
+                <Btn variant="soft" icon="grid" onClick={() => setShowMc(true)}>Hiện 4 đáp án</Btn>
+                <Btn variant="ghost" onClick={reveal}>Xem đáp án</Btn>
+              </div>
+            ) : null}
+          </form>
+        )}
+
+        <div className="min-h-[1.5rem] text-sm font-semibold">
+          {status === 'retry' ? <span className="text-rose-600 dark:text-rose-400">Chưa đúng, hãy thử lại hoặc bấm “Hiện 4 đáp án”.</span> : null}
+          {status === 'right' ? <span className="text-emerald-600 dark:text-emerald-400">Chính xác!</span> : null}
+          {status === 'wrong' ? <span className="text-rose-600 dark:text-rose-400">Chưa đúng. Đáp án: {answerText}</span> : null}
+          {status === 'shown' ? <span className="text-amber-600 dark:text-amber-400">Đáp án: {answerText}</span> : null}
+        </div>
+      </div>
       <div className="mt-5 min-h-[7rem]">
         {!flipped ? (
-          <Btn onClick={() => setFlipped(true)} icon="refresh" className="w-full !py-3.5">
-            Xem đáp án
-          </Btn>
+          <p className="text-center text-xs text-slate-400">Gõ đáp án rồi nhấn Enter. Bí từ thì bấm “Hiện 4 đáp án”. Ngoài ô nhập, Space hoặc Enter để xem đáp án.</p>
         ) : (
           <div className="rise">
-            <p className="text-center text-sm text-slate-500 dark:text-slate-400 mb-2">Bạn nhớ từ này đến mức nào?</p>
+            <div className="rounded-2xl bg-teal-50 dark:bg-teal-500/10 p-4 text-left space-y-1 mb-3">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-2xl font-extrabold">{w.word}</span>
+                {w.pos ? <span className="text-xs font-bold text-slate-500 dark:text-slate-400">({w.pos})</span> : null}
+                <SpeakBtn app={app} text={w.word} className="!w-9 !h-9" size={18} />
+              </div>
+              {w.ipa ? <p className="ipa text-slate-500 dark:text-slate-400">{w.ipa}</p> : null}
+              <p className="font-semibold">{w.meaning}</p>
+              {w.example ? <p className="text-sm italic text-slate-500 dark:text-slate-400">{w.example}</p> : null}
+              <SynChips app={app} list={w.synonyms} />
+            </div>
+            <p className="text-center text-xs text-slate-500 dark:text-slate-400 mb-2">{status === 'right' ? 'Gợi ý: chọn Tốt hoặc Dễ.' : 'Gợi ý: chọn Quên hoặc Khó.'}</p>
+            <p className="text-center text-sm text-slate-500 dark:text-slate-400 mb-2">Bạn nhớ từ này đến mức nào? (phím 1, 2, 3, 4)</p>
             <div className="grid grid-cols-4 gap-2">
-              {GRADES.map((g) => {
+              {GRADES.map((g, gi) => {
                 const sub = g.id === 'forgot' ? 'Ôn ngay' : `${applyRating(w, g.id, app.today).interval} ngày`;
                 return (
                   <button key={g.id} type="button" onClick={() => rate(g.id)} className={`rounded-xl py-3 font-bold transition active:scale-[.97] ${g.cls}`}>
-                    <span className="block text-base">{g.label}</span>
+                    <span className="block text-base">{g.label} <span className="text-[11px] font-bold opacity-80">[{gi + 1}]</span></span>
                     <span className="block text-[11px] font-medium opacity-90">{sub}</span>
                   </button>
                 );
@@ -1642,13 +1848,14 @@ const TransRun = ({ list, app, dir, form }) => {
     () =>
       shuffle(list).map((w) => {
         const d = dir === 'mix' ? (Math.random() < 0.5 ? 'en-vi' : 'vi-en') : dir;
+        const fm = form === 'both' ? (Math.random() < 0.5 ? 'mc' : 'type') : form;
         let options = [];
-        if (form === 'mc') {
+        if (fm === 'mc') {
           const key = d === 'en-vi' ? 'meaning' : 'word';
           const others = shuffle([...new Set(list.filter((x) => x.id !== w.id && x[key] !== w[key]).map((x) => x[key]))]).slice(0, 3);
           options = shuffle([w[key], ...others]);
         }
-        return { w, d, options };
+        return { w, d, options, fm };
       }),
     [list, dir, form]
   );
@@ -1662,7 +1869,7 @@ const TransRun = ({ list, app, dir, form }) => {
   const q = qs[i];
 
   useEffect(() => {
-    if (form === 'type' && inputRef.current) inputRef.current.focus();
+    if (q && q.fm === 'type' && inputRef.current) inputRef.current.focus();
   }, [i, fin, form]);
 
   if (fin) {
@@ -1755,7 +1962,7 @@ const TransRun = ({ list, app, dir, form }) => {
         </div>
         {enVi ? <p className="ipa text-slate-500 dark:text-slate-400 -mt-3">{q.w.ipa}</p> : q.w.pos ? <span className="inline-block text-xs font-bold rounded-full bg-slate-100 dark:bg-slate-700 px-3 py-1">{q.w.pos}</span> : null}
 
-        {form === 'mc' ? (
+        {q.fm === 'mc' ? (
           <div className="grid gap-2.5 text-left">
             {q.options.map((opt) => {
               const isAns = opt === answer;
@@ -1829,8 +2036,8 @@ const Chip = ({ active, onClick, children }) => (
 );
 
 const Translation = ({ list, app }) => {
-  const [dir, setDir] = useState('en-vi');
-  const [form, setForm] = useState('mc');
+  const [dir, setDir] = useState('mix');
+  const [form, setForm] = useState('both');
   return (
     <div>
       <div className="max-w-xl mx-auto mb-5 space-y-3">
@@ -1842,6 +2049,7 @@ const Translation = ({ list, app }) => {
         <div className="flex gap-2 flex-wrap">
           <Chip active={form === 'mc'} onClick={() => setForm('mc')}>Trắc nghiệm</Chip>
           <Chip active={form === 'type'} onClick={() => setForm('type')}>Tự gõ câu trả lời</Chip>
+          <Chip active={form === 'both'} onClick={() => setForm('both')}>Trộn cả Trắc nghiệm &amp; Tự gõ</Chip>
         </div>
       </div>
       <TransRun key={`${dir}-${form}`} list={list} app={app} dir={dir} form={form} />
@@ -2069,22 +2277,994 @@ const SynonymPractice = ({ list, app, go }) => {
   );
 };
 
+/* ============================== TOEIC: tiện ích AI dùng chung ============================== */
+const stripBraces = (s) => String(s).replace(/\{\{(.+?)\}\}/g, '$1');
+
+const extractJson = (text) => {
+  const t = String(text || '').trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
+  let data;
+  try {
+    data = JSON.parse(t);
+  } catch (e) {
+    const a = t.indexOf('{');
+    const b = t.lastIndexOf('}');
+    if (a >= 0 && b > a) {
+      try {
+        data = JSON.parse(t.slice(a, b + 1));
+      } catch (e2) {}
+    }
+  }
+  if (Array.isArray(data)) data = data[0];
+  if (!data || typeof data !== 'object') throw new Error('Không đọc được JSON. Hãy kiểm tra lại nội dung đã dán.');
+  return data;
+};
+
+const aiText = async (app, provider, prompt, temperature = 0.8) => {
+  if (provider === 'claude') {
+    const s = app.sampleRef.current;
+    if (!s) throw new Error('Claude chưa sẵn sàng trong trang này. Hãy chọn Gemini hoặc dùng chế độ dán JSON.');
+    const res = await s(prompt, { modelTier: 'default', cache: false });
+    return res.text;
+  }
+  const key = (app.data.settings.geminiKey || '').trim();
+  if (!key) throw new Error('Hãy nhập Gemini API Key trước (ô bên dưới hoặc trong Cài đặt).');
+  let res;
+  try {
+    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${encodeURIComponent(key)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: { temperature, responseMimeType: 'application/json' },
+      }),
+    });
+  } catch (e) {
+    throw new Error('Không kết nối được tới Gemini. Hãy kiểm tra mạng và API Key, hoặc dùng chế độ dán JSON bên dưới.');
+  }
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `Gemini trả về lỗi ${res.status}.`);
+  const parts = (((json.candidates || [])[0] || {}).content || {}).parts || [];
+  const out = parts.map((p) => p.text || '').join('');
+  if (!out.trim()) throw new Error('Gemini không trả về nội dung. Hãy thử lại.');
+  return out;
+};
+
+const pickTargets = (list, min, max) => {
+  const n = Math.min(list.length, min + Math.floor(Math.random() * (max - min + 1)));
+  const learned = shuffle(list.filter((w) => (w.reps || 0) > 0));
+  const rest = shuffle(list.filter((w) => !(w.reps || 0)));
+  return [...learned, ...rest].slice(0, n);
+};
+
+const describeTargets = (targets) => targets.map((w) => `${w.word}${w.pos ? ` (${w.pos})` : ''} = ${w.meaning}`).join('; ');
+
+const miniWord = (w) => ({ word: w.word, pos: w.pos || '', meaning: w.meaning || '' });
+
+const findVocab = (answer, words) => {
+  const k = normAns(answer);
+  const cands = [k];
+  if (k.endsWith('ies')) cands.push(`${k.slice(0, -3)}y`);
+  if (k.endsWith('ing')) {
+    cands.push(k.slice(0, -3));
+    cands.push(`${k.slice(0, -3)}e`);
+  }
+  if (k.endsWith('ed')) {
+    cands.push(k.slice(0, -2));
+    cands.push(k.slice(0, -1));
+  }
+  if (k.endsWith('es')) cands.push(k.slice(0, -2));
+  if (k.endsWith('s')) cands.push(k.slice(0, -1));
+  for (const c of cands) {
+    const w = words.find((x) => normAns(x.word) === c);
+    if (w) return w;
+  }
+  return null;
+};
+
+const SavedList = ({ items, onOpen, onDelete, titleOf }) => {
+  const [open, setOpen] = useState(false);
+  return (
+    <div>
+      <Btn variant="outline" icon="book" onClick={() => setOpen((o) => !o)}>
+        Bài đã lưu ({items.length})
+      </Btn>
+      {open ? (
+        <div className="mt-3 space-y-2 rise">
+          {items.length === 0 ? (
+            <p className="text-sm text-slate-500 dark:text-slate-400">Chưa có bài nào được lưu. Bài tạo mới sẽ tự động được lưu vào đây (tối đa 15 bài).</p>
+          ) : (
+            items.map((it) => (
+              <div key={it.id} className="flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 p-2 pl-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpen(it);
+                    setOpen(false);
+                  }}
+                  className="flex-1 min-w-0 text-left py-1"
+                >
+                  <span className="block text-sm font-semibold truncate">{titleOf(it)}</span>
+                  <span className="block text-xs text-slate-500 dark:text-slate-400 truncate">
+                    {it.dateKey ? fmtDate(it.dateKey) : ''} · {(it.targets || []).map((t) => t.word).join(', ')}
+                  </span>
+                </button>
+                <button type="button" aria-label="Xóa bài đã lưu" onClick={() => onDelete(it.id)} className="p-2.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10">
+                  <Icon n="trash" size={17} />
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
+};
+
+const AiSource = ({ app, provider, setProvider, keyId }) => (
+  <div className="space-y-2">
+    <div className="flex gap-2 flex-wrap items-center">
+      <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Nguồn AI:</span>
+      {app.sampleInfo.ok ? <Chip active={provider === 'claude'} onClick={() => setProvider('claude')}>Claude (có sẵn)</Chip> : null}
+      <Chip active={provider === 'gemini'} onClick={() => setProvider('gemini')}>Gemini (gemini-3.8-flash)</Chip>
+    </div>
+    {provider === 'gemini' ? (
+      <Field label="Gemini API Key (lưu trên trình duyệt của bạn)">
+        <input id={keyId} type="password" className={INPUT} value={app.data.settings.geminiKey} onChange={(e) => app.setSetting('geminiKey', e.target.value)} placeholder="AIza..." autoComplete="off" />
+      </Field>
+    ) : null}
+  </div>
+);
+
+const PasteFallback = ({ app, prompt, onText, textId, label = 'Dán JSON dự phòng (không cần API Key)', extra = null }) => {
+  const [text, setText] = useState('');
+  const [copied, setCopied] = useState(false);
+  const [err, setErr] = useState('');
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(prompt);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch (e) {
+      app.notify('Không sao chép được. Hãy bôi đen câu lệnh và sao chép thủ công.');
+    }
+  };
+  const submit = () => {
+    setErr('');
+    try {
+      onText(text);
+      setText('');
+    } catch (e) {
+      setErr(e && e.message ? e.message : 'Không đọc được JSON.');
+    }
+  };
+  return (
+    <details className="rounded-xl bg-slate-50 dark:bg-slate-900/60 p-3 text-sm">
+      <summary className="cursor-pointer font-semibold">{label}</summary>
+      <div className="space-y-3 mt-3">
+        <ol className="list-decimal pl-5 space-y-1 text-slate-600 dark:text-slate-300">
+          <li>Sao chép câu lệnh mẫu bên dưới.</li>
+          <li>Gửi vào khung chat AI bất kỳ (Claude, Gemini, ChatGPT…).</li>
+          <li>Dán kết quả JSON vào ô dưới đây rồi bấm “Đọc JSON”.</li>
+        </ol>
+        {extra}
+        <pre className="text-xs whitespace-pre-wrap rounded-xl bg-slate-100 dark:bg-slate-900 p-3 max-h-40 overflow-y-auto select-all">{prompt}</pre>
+        <Btn variant="soft" icon={copied ? 'check' : 'copy'} onClick={copy}>
+          {copied ? 'Đã sao chép' : 'Sao chép câu lệnh mẫu'}
+        </Btn>
+        <textarea id={textId} className={`${INPUT} font-mono min-h-28`} value={text} onChange={(e) => setText(e.target.value)} placeholder="Dán JSON vào đây…" />
+        <Btn onClick={submit} disabled={!text.trim()} icon="download">Đọc JSON</Btn>
+        {err ? <div className="rounded-xl bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-300 p-3">{err}</div> : null}
+      </div>
+    </details>
+  );
+};
+
+/* ============================== Nghe đục lỗ TOEIC ============================== */
+const TOEIC_PARTS = [
+  {
+    id: 1,
+    label: 'Part 1',
+    name: 'Mô tả tranh',
+    guide: 'Part 1 (Photographs): write 4 short statements, each one as its own line with speaker "A", that describe the SAME imagined workplace, office, street or store photo. Some statements are accurate, some are plausible distractors. Fill the "scene" field with a Vietnamese description of the imagined photo.',
+  },
+  {
+    id: 2,
+    label: 'Part 2',
+    name: 'Hỏi - Đáp',
+    guide: 'Part 2 (Question-Response): 2 to 4 lines. Speaker "A" asks a workplace question (a Wh-question, Yes/No question, choice question or request) and speaker "B" gives a natural, often indirect, response. You may add a second short exchange.',
+  },
+  {
+    id: 3,
+    label: 'Part 3',
+    name: 'Hội thoại',
+    guide: 'Part 3 (Conversations): a conversation between two speakers "A" and "B" of 4 to 6 lines about a business topic such as a schedule change, an order, a meeting, an office problem or customer service.',
+  },
+  {
+    id: 4,
+    label: 'Part 4',
+    name: 'Bài nói ngắn',
+    guide: 'Part 4 (Short Talks): a monologue by one speaker (every line has speaker "A") of 3 to 5 sentences, such as an announcement, a voicemail, a tour guide talk, an advertisement or a radio report.',
+  },
+];
+
+const buildToeicPrompt = (part, targets) => {
+  const p = TOEIC_PARTS.find((x) => x.id === part) || TOEIC_PARTS[2];
+  return `You are a TOEIC test writer. Write a TOEIC-style listening script for ${p.guide}
+Target vocabulary (each word must appear at least once; inflected forms are allowed): ${describeTargets(targets)}.
+Rules:
+- Use natural business English at TOEIC level (B1-B2).
+- In "en", wrap EVERY use of a target word, exactly as it is spoken, in double curly braces, for example {{schedule}}. Do not wrap any other word.
+- "vi" is the Vietnamese translation of that line.
+- "tip" is a short Vietnamese listening tip about a TOEIC trap or a way to remember these words.
+- Return ONLY valid JSON, with no markdown, in this format:
+{"part":${part},"scene":"(Vietnamese scene description for Part 1, otherwise an empty string)","lines":[{"speaker":"A","en":"The {{schedule}} has changed.","vi":"..."}],"tip":"..."}`;
+};
+
+const normalizeToeic = (raw, part) => {
+  const lines = Array.isArray(raw.lines)
+    ? raw.lines
+        .map((l) => ({
+          speaker: String(l.speaker || 'A').trim().toUpperCase() === 'B' ? 'B' : 'A',
+          en: String(l.en || '').trim(),
+          vi: String(l.vi || '').trim(),
+        }))
+        .filter((l) => l.en)
+    : [];
+  if (!lines.length) throw new Error('JSON thiếu mảng lines hoặc mảng rỗng.');
+  const blanks = lines.reduce((n, l) => n + (l.en.match(/\{\{.+?\}\}/g) || []).length, 0);
+  if (!blanks) throw new Error('Bài nghe chưa có từ nào được đánh dấu bằng {{...}}.');
+  return { part: Number(raw.part) || part, scene: String(raw.scene || '').trim(), lines, tip: String(raw.tip || '').trim() };
+};
+
+const voiceLang = (v) => v.lang.replace('_', '-');
+
+const pickVoicePair = (accent, flip) => {
+  let all = [];
+  try {
+    all = window.speechSynthesis.getVoices().filter((v) => /^en/i.test(v.lang));
+  } catch (e) {}
+  const us = all.filter((v) => voiceLang(v) === 'en-US');
+  const gb = all.filter((v) => voiceLang(v) === 'en-GB');
+  const firstOf = (arr, skip) => arr.find((v) => v !== skip);
+  let a;
+  let b;
+  let langA = 'en-US';
+  let langB = 'en-US';
+  if (accent === 'random') {
+    const first = flip ? us : gb;
+    const second = flip ? gb : us;
+    langA = flip ? 'en-US' : 'en-GB';
+    langB = flip ? 'en-GB' : 'en-US';
+    a = firstOf(first);
+    b = firstOf(second) || firstOf(all, a);
+  } else {
+    const pool = accent === 'en-GB' ? gb : us;
+    const otherPool = accent === 'en-GB' ? us : gb;
+    langA = accent;
+    langB = accent;
+    a = firstOf(pool);
+    b = firstOf(pool, a) || firstOf(otherPool, a) || firstOf(all, a);
+  }
+  const distinct = !!(a && b && a !== b);
+  return {
+    A: { voice: a, lang: a ? voiceLang(a) : langA, pitch: 1 },
+    B: { voice: b, lang: b ? voiceLang(b) : langB, pitch: distinct ? 1 : 0.75 },
+  };
+};
+
+const speakOne = (text, cfg, rate) =>
+  new Promise((resolve) => {
+    try {
+      const s = window.speechSynthesis;
+      if (!s) {
+        resolve();
+        return;
+      }
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = cfg.lang;
+      u.rate = rate;
+      u.pitch = cfg.pitch;
+      if (cfg.voice) u.voice = cfg.voice;
+      u.onend = () => resolve();
+      u.onerror = () => resolve();
+      s.speak(u);
+    } catch (e) {
+      resolve();
+    }
+  });
+
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const ToeicListen = ({ list, app }) => {
+  const [part, setPart] = useState(3);
+  const [prov, setProv] = useState(null);
+  const provider = prov || (app.sampleInfo.ok ? 'claude' : 'gemini');
+  const [targets, setTargets] = useState(() => pickTargets(list, 2, 4));
+  const [ex, setEx] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [err, setErr] = useState('');
+  const [vals, setVals] = useState([]);
+  const [checked, setChecked] = useState(false);
+  const [results, setResults] = useState([]);
+  const [rate, setRate] = useState(1);
+  const [accent, setAccent] = useState(app.data.settings.accent === 'en-GB' ? 'en-GB' : 'en-US');
+  const [playingIdx, setPlayingIdx] = useState(-1);
+  const [srsNote, setSrsNote] = useState('');
+  const refs = useRef([]);
+  const playTok = useRef(0);
+  const scored = useRef(false);
+  const flip = useRef(Math.random() < 0.5);
+
+  const stopAudio = useCallback(() => {
+    playTok.current += 1;
+    try {
+      window.speechSynthesis.cancel();
+    } catch (e) {}
+    setPlayingIdx(-1);
+  }, []);
+
+  useEffect(() => () => {
+    playTok.current += 1;
+    try {
+      window.speechSynthesis.cancel();
+    } catch (e) {}
+  }, []);
+
+  const parsed = useMemo(() => {
+    if (!ex) return { lines: [], blanks: [] };
+    const blanks = [];
+    const lines = ex.lines.map((l) => {
+      const out = [];
+      const re = /\{\{(.+?)\}\}/g;
+      let last = 0;
+      let m = re.exec(l.en);
+      while (m) {
+        if (m.index > last) out.push({ t: 'text', s: l.en.slice(last, m.index) });
+        const b = { t: 'blank', bi: blanks.length, answer: m[1].trim() };
+        blanks.push(b);
+        out.push(b);
+        last = m.index + m[0].length;
+        m = re.exec(l.en);
+      }
+      if (last < l.en.length) out.push({ t: 'text', s: l.en.slice(last) });
+      return out;
+    });
+    return { lines, blanks };
+  }, [ex]);
+
+  const load = (e) => {
+    stopAudio();
+    setEx(e);
+    setVals([]);
+    setChecked(false);
+    setResults([]);
+    scored.current = false;
+    flip.current = Math.random() < 0.5;
+    refs.current = [];
+    setSrsNote('');
+    setErr('');
+  };
+
+  const generate = async () => {
+    const t = pickTargets(list, 2, 4);
+    setTargets(t);
+    setErr('');
+    setLoading(true);
+    try {
+      const text = await aiText(app, provider, buildToeicPrompt(part, t));
+      const e2 = normalizeToeic(extractJson(text), part);
+      load(e2);
+      app.saveListening({ ...e2, targets: t.map(miniWord) });
+    } catch (e) {
+      setErr(e && e.message ? e.message : 'Không tạo được bài nghe. Hãy thử lại.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const playAll = async () => {
+    if (!ex) return;
+    stopAudio();
+    const tok = playTok.current;
+    await pause(80);
+    if (playTok.current !== tok) return;
+    const pair = pickVoicePair(accent, flip.current);
+    for (let i = 0; i < ex.lines.length; i++) {
+      if (playTok.current !== tok) return;
+      setPlayingIdx(i);
+      await speakOne(stripBraces(ex.lines[i].en), pair[ex.lines[i].speaker] || pair.A, rate);
+    }
+    if (playTok.current === tok) setPlayingIdx(-1);
+  };
+
+  const playLine = async (i) => {
+    if (!ex) return;
+    stopAudio();
+    const tok = playTok.current;
+    await pause(80);
+    if (playTok.current !== tok) return;
+    const pair = pickVoicePair(accent, flip.current);
+    setPlayingIdx(i);
+    await speakOne(stripBraces(ex.lines[i].en), pair[ex.lines[i].speaker] || pair.A, rate);
+    if (playTok.current === tok) setPlayingIdx(-1);
+  };
+
+  const setVal = (bi, v) =>
+    setVals((prev) => {
+      const next = [...prev];
+      next[bi] = v;
+      return next;
+    });
+
+  const hintFirst = () => {
+    if (checked) return;
+    setVals((prev) => parsed.blanks.map((b, i) => (prev[i] && prev[i].trim() ? prev[i] : b.answer.charAt(0))));
+  };
+
+  const check = () => {
+    if (!ex || checked) return;
+    const res = parsed.blanks.map((b, i) => normAns(vals[i] || '') === normAns(b.answer));
+    setResults(res);
+    setChecked(true);
+    if (!scored.current) {
+      scored.current = true;
+      app.addPoints(8);
+      app.markStudied();
+      const byWord = new Map();
+      parsed.blanks.forEach((b, i) => {
+        const w = findVocab(b.answer, app.words);
+        if (!w) return;
+        const cur = byWord.get(w.id) || { w, ok: true };
+        if (!res[i]) cur.ok = false;
+        byWord.set(w.id, cur);
+      });
+      const wrong = [];
+      const good = [];
+      byWord.forEach(({ w, ok }) => {
+        if (!ok) {
+          app.rateWord(w.id, 'forgot');
+          wrong.push(w.word);
+        } else if (w.nextReview <= app.today) {
+          app.rateWord(w.id, 'good');
+          good.push(w.word);
+        }
+      });
+      const bits = [];
+      if (wrong.length) bits.push(`${wrong.length} từ làm sai được đưa vào danh sách ôn hôm nay (${wrong.join(', ')})`);
+      if (good.length) bits.push(`${good.length} từ làm đúng và đang đến hạn được ghi nhận mức “Tốt” (${good.join(', ')})`);
+      setSrsNote(bits.length ? `Đã tự động cập nhật lịch ôn SRS: ${bits.join('; ')}.` : 'Lịch ôn SRS không thay đổi (từ làm đúng chưa đến hạn ôn, hoặc từ chưa có trong kho).');
+    }
+  };
+
+  const openSaved = (it) => {
+    if (it.part >= 1 && it.part <= 4) setPart(it.part);
+    load({ part: it.part, scene: it.scene || '', lines: it.lines, tip: it.tip || '' });
+  };
+
+  const retry = () => {
+    setVals([]);
+    setChecked(false);
+    setResults([]);
+  };
+
+  const onKey = (e, bi) => {
+    const total = parsed.blanks.length;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (bi + 1 < total && refs.current[bi + 1]) refs.current[bi + 1].focus();
+      else check();
+    } else if (e.key === 'Tab' && !e.shiftKey && bi + 1 < total && refs.current[bi + 1]) {
+      e.preventDefault();
+      refs.current[bi + 1].focus();
+    } else if (e.key === 'Tab' && e.shiftKey && bi > 0 && refs.current[bi - 1]) {
+      e.preventDefault();
+      refs.current[bi - 1].focus();
+    }
+  };
+
+  const correctCount = results.filter(Boolean).length;
+  const letters = ['A', 'B', 'C', 'D', 'E', 'F'];
+  const partInfo = TOEIC_PARTS.find((p) => p.id === part) || TOEIC_PARTS[2];
+  const prompt = buildToeicPrompt(part, targets);
+
+  return (
+    <div className="max-w-2xl mx-auto space-y-4">
+      <div className={`${CARD} p-5 space-y-4`}>
+        <SavedList
+          items={app.data.savedListening || []}
+          onOpen={openSaved}
+          onDelete={app.deleteListening}
+          titleOf={(it) => `Part ${it.part} · ${(TOEIC_PARTS.find((p) => p.id === it.part) || { name: 'Nghe đục lỗ' }).name}`}
+        />
+        <div>
+          <p className="mb-2 text-xs font-semibold text-slate-500 dark:text-slate-400">Dạng bài</p>
+          <div className="flex gap-2 flex-wrap">
+            {TOEIC_PARTS.map((p) => (
+              <Chip key={p.id} active={part === p.id} onClick={() => setPart(p.id)}>
+                {p.label} · {p.name}
+              </Chip>
+            ))}
+          </div>
+        </div>
+        <AiSource app={app} provider={provider} setProvider={setProv} keyId="toeic-key" />
+        <div className="flex items-center gap-3 flex-wrap">
+          <Btn onClick={generate} disabled={loading} icon="sparkles">
+            {loading ? 'Đang tạo bài nghe…' : 'Tạo bài nghe mới'}
+          </Btn>
+          <span className="text-xs text-slate-500 dark:text-slate-400">Chọn ngẫu nhiên 2 đến 4 từ trong bộ từ, ưu tiên từ bạn đã học.</span>
+        </div>
+        {err ? <div className="rounded-xl bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-300 text-sm p-3">{err}</div> : null}
+        <PasteFallback
+          app={app}
+          prompt={prompt}
+          textId="toeic-paste"
+          onText={(t) => {
+            const e2 = normalizeToeic(extractJson(t), part);
+            load(e2);
+            app.saveListening({ ...e2, targets: targets.map(miniWord) });
+          }}
+          extra={
+            <div className="flex items-center gap-2 flex-wrap">
+              <Btn variant="ghost" icon="shuffle" onClick={() => setTargets(pickTargets(list, 2, 4))}>Chọn từ mục tiêu khác</Btn>
+              <span className="text-xs text-slate-500 dark:text-slate-400">Câu lệnh đang dùng {targets.length} từ của bộ từ hiện tại.</span>
+            </div>
+          }
+        />
+      </div>
+
+      {!ex ? (
+        <Empty icon="headphones" title="Chưa có bài nghe" text={`Chọn dạng bài (${partInfo.label}: ${partInfo.name}) rồi bấm “Tạo bài nghe mới” để bắt đầu.`} />
+      ) : (
+        <div className={`${CARD} p-5 space-y-4 rise`}>
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <h3 className="font-bold">
+              {`Part ${ex.part} · ${(TOEIC_PARTS.find((p) => p.id === ex.part) || partInfo).name}`}
+            </h3>
+            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 tabular-nums">{parsed.blanks.length} ô cần điền</span>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex gap-2 flex-wrap items-center">
+              <Btn onClick={playingIdx >= 0 ? stopAudio : playAll} icon="volume" variant={playingIdx >= 0 ? 'danger' : 'primary'}>
+                {playingIdx >= 0 ? 'Dừng' : 'Nghe cả bài'}
+              </Btn>
+              {[0.8, 1, 1.2].map((r) => (
+                <Chip key={r} active={rate === r} onClick={() => setRate(r)}>{r.toFixed(1)}x</Chip>
+              ))}
+            </div>
+            <div className="flex gap-2 flex-wrap items-center">
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Giọng:</span>
+              <Chip active={accent === 'en-US'} onClick={() => setAccent('en-US')}>en-US</Chip>
+              <Chip active={accent === 'en-GB'} onClick={() => setAccent('en-GB')}>en-GB</Chip>
+              <Chip active={accent === 'random'} onClick={() => setAccent('random')}>Ngẫu nhiên</Chip>
+            </div>
+            {(part === 3 || ex.part === 3) && ex.lines.some((l) => l.speaker === 'B') ? (
+              <p className="text-xs text-slate-500 dark:text-slate-400">Người nói A và B sẽ dùng hai giọng khác nhau nếu thiết bị có đủ giọng tiếng Anh.</p>
+            ) : null}
+          </div>
+
+          {ex.scene ? (
+            <div className="rounded-xl bg-amber-50 dark:bg-amber-500/10 text-amber-900 dark:text-amber-200 text-sm p-3">
+              <span className="font-semibold">Bối cảnh tranh: </span>
+              {ex.scene}
+            </div>
+          ) : null}
+
+          <div className="space-y-3">
+            {parsed.lines.map((segs, li) => {
+              const line = ex.lines[li];
+              const isB = line.speaker === 'B';
+              const badge = ex.part === 1 ? letters[li] || String(li + 1) : ex.part === 4 ? '' : line.speaker;
+              return (
+                <div key={li} className={`flex ${isB ? 'justify-end' : 'justify-start'}`}>
+                  <div className={`max-w-full sm:max-w-[94%] rounded-2xl px-4 py-3 ${isB ? 'bg-slate-100 dark:bg-slate-700' : 'bg-teal-50 dark:bg-teal-500/10'} ${playingIdx === li ? 'ring-2 ring-teal-500' : ''}`}>
+                    <div className="flex items-start gap-2.5">
+                      {badge ? <span className="mt-1.5 w-6 h-6 shrink-0 rounded-full bg-teal-600 text-white text-xs font-bold flex items-center justify-center">{badge}</span> : null}
+                      <p className="leading-[2.7rem] min-w-0">
+                        {segs.map((sg, k) => {
+                          if (sg.t === 'text') return <span key={k}>{sg.s}</span>;
+                          const ok = results[sg.bi];
+                          const cls = !checked
+                            ? 'border-slate-300 dark:border-slate-600 focus:border-teal-500'
+                            : ok
+                            ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-200'
+                            : 'border-rose-500 bg-rose-50 dark:bg-rose-500/15 text-rose-800 dark:text-rose-200';
+                          return (
+                            <span key={k} className="whitespace-nowrap">
+                              <input
+                                id={`toeic-blank-${sg.bi}`}
+                                aria-label={`Ô trống ${sg.bi + 1}`}
+                                ref={(el) => {
+                                  refs.current[sg.bi] = el;
+                                }}
+                                className={`inline-block mx-1 rounded-lg border-2 bg-white dark:bg-slate-900 px-2 py-0.5 text-center font-semibold outline-none ${cls}`}
+                                style={{ width: `${Math.max(sg.answer.length, 3) + 2}ch` }}
+                                value={vals[sg.bi] || ''}
+                                disabled={checked}
+                                onChange={(e) => setVal(sg.bi, e.target.value)}
+                                onKeyDown={(e) => onKey(e, sg.bi)}
+                                autoComplete="off"
+                                autoCapitalize="off"
+                                spellCheck={false}
+                              />
+                              {checked && !ok ? <span className="text-xs font-bold text-emerald-700 dark:text-emerald-300 mr-1">({sg.answer})</span> : null}
+                            </span>
+                          );
+                        })}
+                      </p>
+                      <button
+                        type="button"
+                        aria-label="Nghe câu này"
+                        onClick={() => playLine(li)}
+                        className="mt-1 w-8 h-8 shrink-0 rounded-full bg-white/70 dark:bg-slate-900/50 hover:bg-white dark:hover:bg-slate-900 text-teal-700 dark:text-teal-200 flex items-center justify-center"
+                      >
+                        <Icon n="volume" size={16} />
+                      </button>
+                    </div>
+                    {checked && line.vi ? <p className="mt-1 pl-8 text-sm italic text-slate-600 dark:text-slate-300">{line.vi}</p> : null}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="flex gap-2 flex-wrap">
+            {!checked ? (
+              <>
+                <Btn variant="soft" icon="bulb" onClick={hintFirst}>Gợi ý chữ cái đầu</Btn>
+                <Btn onClick={check} icon="check">Kiểm tra đáp án</Btn>
+              </>
+            ) : (
+              <Btn variant="ghost" icon="undo" onClick={retry}>Làm lại bài này</Btn>
+            )}
+          </div>
+
+          {checked ? (
+            <div className="space-y-3 rise">
+              <div className={`rounded-xl p-3 text-sm font-semibold ${correctCount === parsed.blanks.length ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-800 dark:text-emerald-200' : 'bg-amber-50 dark:bg-amber-500/10 text-amber-900 dark:text-amber-200'}`}>
+                Đúng {correctCount} / {parsed.blanks.length} ô. Đã cộng 8 điểm cho bài này.
+              </div>
+              {srsNote ? <p className="text-xs text-slate-500 dark:text-slate-400">{srsNote}</p> : null}
+              {ex.tip ? (
+                <div className="rounded-xl bg-teal-50 dark:bg-teal-500/10 text-teal-900 dark:text-teal-100 text-sm p-3">
+                  <span className="font-bold">Mẹo nghe: </span>
+                  {ex.tip}
+                </div>
+              ) : null}
+              <div className="flex flex-wrap gap-1.5 items-center">
+                <span className="text-xs font-semibold text-slate-400">Từ mục tiêu:</span>
+                {Array.from(new Set(parsed.blanks.map((b) => b.answer))).map((a) => (
+                  <button key={a} type="button" onClick={() => app.speak(a)} aria-label={`Nghe ${a}`} className="rounded-full px-2.5 py-1 text-xs font-semibold bg-teal-50 hover:bg-teal-100 text-teal-800 dark:bg-teal-500/15 dark:hover:bg-teal-500/25 dark:text-teal-200">
+                    {a}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+        </div>
+      )}
+    </div>
+  );
+};
+
+/* ============================== Dịch đoạn văn (Part 6/7) ============================== */
+const buildParaPrompt = (targets) =>
+  `You are a TOEIC test writer. Write a short TOEIC Part 6/7 style reading passage of 3 to 5 sentences in a business context (an email, memo, notice, advertisement or article excerpt).
+Target vocabulary (use every word at least once; inflected forms are allowed): ${describeTargets(targets)}.
+Rules:
+- Use natural business English at TOEIC level (B1-B2).
+- In "text", wrap every use of a target word, exactly as written, in double curly braces, for example {{schedule}}. Do not wrap any other word.
+- "vi" is a natural and accurate Vietnamese translation of the whole passage.
+- "words" lists each wrapped word with its Vietnamese meaning in this context.
+- Return ONLY valid JSON, with no markdown, in this format:
+{"title":"Memo: ...","text":"...","vi":"...","words":[{"form":"scheduled","base":"schedule","meaning":"lên lịch"}]}`;
+
+const normalizePara = (raw) => {
+  const text = String(raw.text || '').trim();
+  const vi = String(raw.vi || '').trim();
+  if (!text) throw new Error('JSON thiếu trường text.');
+  if (!/\{\{.+?\}\}/.test(text)) throw new Error('Đoạn văn chưa có từ nào được đánh dấu bằng {{...}}.');
+  if (!vi) throw new Error('JSON thiếu bản dịch mẫu (trường vi).');
+  const words = Array.isArray(raw.words)
+    ? raw.words.map((w) => ({ form: String(w.form || '').trim(), base: String(w.base || '').trim(), meaning: String(w.meaning || '').trim() })).filter((w) => w.form)
+    : [];
+  return { title: String(raw.title || '').trim(), text, vi, words };
+};
+
+const buildGradePrompt = (para, userText, targets) =>
+  `You are a strict but fair TOEIC translation teacher. Grade a Vietnamese translation of an English TOEIC passage.
+English passage: ${stripBraces(para.text)}
+Reference translation: ${para.vi}
+Target vocabulary: ${describeTargets(targets)}
+Student's translation: ${userText || '(chưa nhập)'}
+Rules:
+- Score from 0 to 10 (one decimal allowed). Check accuracy of meaning, fit with the TOEIC business context, correct rendering of the target vocabulary and natural Vietnamese.
+- Write all feedback in Vietnamese.
+- Return ONLY valid JSON, with no markdown, in this format:
+{"score":7.5,"summary":"short overall comment","errors":[{"source":"English phrase","user":"what the student wrote","issue":"why it does not fit the TOEIC context","better":"a better translation"}],"tips":"short advice"}`;
+
+const normalizeGrade = (raw) => {
+  const score = Number(raw.score);
+  if (Number.isNaN(score)) throw new Error('JSON thiếu điểm số (score).');
+  return {
+    score: Math.max(0, Math.min(10, score)),
+    summary: String(raw.summary || '').trim(),
+    errors: Array.isArray(raw.errors)
+      ? raw.errors.map((e) => ({ source: String(e.source || '').trim(), user: String(e.user || '').trim(), issue: String(e.issue || '').trim(), better: String(e.better || '').trim() }))
+      : [],
+    tips: String(raw.tips || '').trim(),
+  };
+};
+
+const splitMarked = (text) => {
+  const out = [];
+  const re = /\{\{(.+?)\}\}/g;
+  let last = 0;
+  let m = re.exec(text);
+  while (m) {
+    if (m.index > last) out.push({ t: 'text', s: text.slice(last, m.index) });
+    out.push({ t: 'mark', s: m[1].trim() });
+    last = m.index + m[0].length;
+    m = re.exec(text);
+  }
+  if (last < text.length) out.push({ t: 'text', s: text.slice(last) });
+  return out;
+};
+
+const ParagraphTranslate = ({ list, app }) => {
+  const [prov, setProv] = useState(null);
+  const provider = prov || (app.sampleInfo.ok ? 'claude' : 'gemini');
+  const [targets, setTargets] = useState(() => pickTargets(list, 5, 7));
+  const [para, setPara] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [err, setErr] = useState('');
+  const [hint, setHint] = useState(null);
+  const [userText, setUserText] = useState('');
+  const [grading, setGrading] = useState(false);
+  const [grade, setGrade] = useState(null);
+  const [gradeErr, setGradeErr] = useState('');
+  const [showSample, setShowSample] = useState(false);
+  const gradedRef = useRef(false);
+
+  const load = (p) => {
+    setPara(p);
+    setHint(null);
+    setUserText('');
+    setGrade(null);
+    setGradeErr('');
+    setShowSample(false);
+    gradedRef.current = false;
+    setErr('');
+  };
+
+  const generate = async () => {
+    const t = pickTargets(list, 5, 7);
+    setTargets(t);
+    setErr('');
+    setLoading(true);
+    try {
+      const text = await aiText(app, provider, buildParaPrompt(t));
+      const p2 = normalizePara(extractJson(text));
+      load(p2);
+      app.savePassage({ ...p2, targets: t.map(miniWord) });
+    } catch (e) {
+      setErr(e && e.message ? e.message : 'Không tạo được đoạn văn. Hãy thử lại.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const openSaved = (it) => {
+    if (Array.isArray(it.targets) && it.targets.length) setTargets(it.targets);
+    load({ title: it.title || '', text: it.text, vi: it.vi, words: it.words || [] });
+  };
+
+  const meaningOf = (form) => {
+    if (!para) return { base: '', meaning: '' };
+    const k = normAns(form);
+    const w = para.words.find((x) => normAns(x.form) === k);
+    if (w && w.meaning) return { base: w.base, meaning: w.meaning };
+    const d = list.find((x) => normAns(x.word) === k || (w && w.base && normAns(x.word) === normAns(w.base)));
+    return { base: w && w.base ? w.base : d ? d.word : '', meaning: d ? d.meaning : '' };
+  };
+
+  const award = (score) => {
+    if (gradedRef.current) return;
+    gradedRef.current = true;
+    app.addPoints(Math.max(1, Math.round(score)));
+    app.markStudied();
+  };
+
+  const submitGrade = async () => {
+    if (!para) return;
+    if (!userText.trim()) {
+      setGradeErr('Hãy nhập bản dịch của bạn trước khi chấm điểm.');
+      return;
+    }
+    setGradeErr('');
+    setGrading(true);
+    try {
+      const text = await aiText(app, provider, buildGradePrompt(para, userText.trim(), targets), 0.3);
+      const g = normalizeGrade(extractJson(text));
+      setGrade(g);
+      setShowSample(true);
+      award(g.score);
+    } catch (e) {
+      setGradeErr((e && e.message ? e.message : 'Không chấm được bài dịch.') + ' Bạn vẫn có thể xem bản dịch mẫu để tự đối chiếu.');
+    } finally {
+      setGrading(false);
+    }
+  };
+
+  const revealSample = () => {
+    setShowSample(true);
+    app.markStudied();
+  };
+
+  const scoreTone = grade ? (grade.score >= 8 ? 'bg-emerald-600' : grade.score >= 5 ? 'bg-amber-500' : 'bg-rose-600') : 'bg-slate-400';
+  const segs = para ? splitMarked(para.text) : [];
+
+  return (
+    <div className="max-w-2xl mx-auto space-y-4">
+      <div className={`${CARD} p-5 space-y-4`}>
+        <SavedList
+          items={app.data.savedPassages || []}
+          onOpen={openSaved}
+          onDelete={app.deletePassage}
+          titleOf={(it) => it.title || `${stripBraces(it.text).slice(0, 40)}…`}
+        />
+        <AiSource app={app} provider={provider} setProvider={setProv} keyId="para-key" />
+        <div className="flex items-center gap-3 flex-wrap">
+          <Btn onClick={generate} disabled={loading} icon="sparkles">
+            {loading ? 'Đang viết đoạn văn…' : 'Tạo đoạn văn mới'}
+          </Btn>
+          <span className="text-xs text-slate-500 dark:text-slate-400">Dùng 5 đến 7 từ trong bộ từ, ưu tiên từ bạn đã học.</span>
+        </div>
+        {err ? <div className="rounded-xl bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-300 text-sm p-3">{err}</div> : null}
+        <PasteFallback
+          app={app}
+          prompt={buildParaPrompt(targets)}
+          textId="para-paste"
+          label="Dán JSON dự phòng để tạo đoạn văn (không cần API Key)"
+          onText={(t) => {
+            const p2 = normalizePara(extractJson(t));
+            load(p2);
+            app.savePassage({ ...p2, targets: targets.map(miniWord) });
+          }}
+          extra={<Btn variant="ghost" icon="shuffle" onClick={() => setTargets(pickTargets(list, 5, 7))}>Chọn từ mục tiêu khác</Btn>}
+        />
+      </div>
+
+      {!para ? (
+        <Empty icon="book" title="Chưa có đoạn văn" text="Bấm “Tạo đoạn văn mới” để nhận một đoạn văn công sở kiểu TOEIC có chứa từ vựng của bạn, rồi tự dịch sang tiếng Việt." />
+      ) : (
+        <div className={`${CARD} p-5 space-y-4 rise`}>
+          {para.title ? <h3 className="font-bold">{para.title}</h3> : null}
+          <p className="text-base leading-8">
+            {segs.map((sg, k) =>
+              sg.t === 'text' ? (
+                <span key={k}>{sg.s}</span>
+              ) : (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setHint({ form: sg.s, ...meaningOf(sg.s) })}
+                  className="rounded px-1 mx-0.5 bg-amber-100 dark:bg-amber-500/20 text-amber-900 dark:text-amber-200 font-semibold underline decoration-dotted underline-offset-4"
+                >
+                  {sg.s}
+                </button>
+              )
+            )}
+          </p>
+          <div className="flex gap-2 flex-wrap">
+            <Btn variant="soft" icon="volume" onClick={() => app.speak(stripBraces(para.text))}>Nghe cả đoạn</Btn>
+            <Btn variant="ghost" icon="clock" onClick={() => app.speak(stripBraces(para.text), 0.7)}>Nghe chậm 0.7x</Btn>
+          </div>
+          {hint ? (
+            <div className="rounded-xl bg-amber-50 dark:bg-amber-500/10 text-amber-900 dark:text-amber-100 text-sm p-3 flex items-start gap-3 rise">
+              <div className="flex-1">
+                <p className="font-bold">
+                  {hint.form}
+                  {hint.base && normAns(hint.base) !== normAns(hint.form) ? <span className="font-medium opacity-80"> (từ gốc: {hint.base})</span> : null}
+                </p>
+                <p>{hint.meaning || 'Chưa có nghĩa gợi ý cho từ này.'}</p>
+              </div>
+              <SpeakBtn app={app} text={hint.form} size={18} />
+            </div>
+          ) : (
+            <p className="text-xs text-slate-500 dark:text-slate-400">Bấm vào từ được tô vàng để xem nghĩa gợi ý.</p>
+          )}
+
+          <Field label="Bản dịch tiếng Việt của bạn">
+            <textarea id="para-translation" className={`${INPUT} min-h-32`} value={userText} onChange={(e) => setUserText(e.target.value)} placeholder="Nhập bản dịch cả đoạn văn…" disabled={!!grade} />
+          </Field>
+          {gradeErr ? <div className="rounded-xl bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-300 text-sm p-3">{gradeErr}</div> : null}
+          <div className="flex gap-2 flex-wrap">
+            {!grade ? (
+              <Btn onClick={submitGrade} disabled={grading} icon="check">
+                {grading ? 'Đang chấm điểm…' : 'Chấm điểm bản dịch'}
+              </Btn>
+            ) : (
+              <Btn variant="ghost" icon="undo" onClick={() => { setGrade(null); setShowSample(false); gradedRef.current = false; }}>Dịch lại</Btn>
+            )}
+            {!showSample ? <Btn variant="outline" onClick={revealSample}>Xem bản dịch mẫu để tự đối chiếu</Btn> : null}
+          </div>
+
+          <PasteFallback
+            app={app}
+            prompt={buildGradePrompt(para, userText.trim(), targets)}
+            textId="para-grade-paste"
+            label="Dán JSON dự phòng để chấm điểm (không cần API Key)"
+            onText={(t) => {
+              const g = normalizeGrade(extractJson(t));
+              setGrade(g);
+              setShowSample(true);
+              setGradeErr('');
+              award(g.score);
+            }}
+          />
+
+          {grade ? (
+            <div className="space-y-3 rise">
+              <div className="flex items-center gap-4 rounded-2xl bg-slate-50 dark:bg-slate-900/60 p-4">
+                <div className={`w-16 h-16 shrink-0 rounded-full text-white flex flex-col items-center justify-center ${scoreTone}`}>
+                  <span className="text-2xl font-extrabold leading-none tabular-nums">{Number.isInteger(grade.score) ? grade.score : grade.score.toFixed(1)}</span>
+                  <span className="text-[10px] font-semibold opacity-90">/ 10</span>
+                </div>
+                <p className="text-sm">{grade.summary || 'Đã chấm xong bản dịch của bạn.'}</p>
+              </div>
+              {grade.errors.length ? (
+                <div className="space-y-2">
+                  <h4 className="font-bold text-sm">Lỗi dịch chưa sát ngữ cảnh TOEIC</h4>
+                  {grade.errors.map((e, k) => (
+                    <div key={k} className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 text-sm space-y-1">
+                      {e.source ? <p className="text-slate-500 dark:text-slate-400">Câu gốc: <span className="italic">{e.source}</span></p> : null}
+                      {e.user ? <p>Bạn dịch: <span className="text-rose-700 dark:text-rose-300">{e.user}</span></p> : null}
+                      {e.issue ? <p>{e.issue}</p> : null}
+                      {e.better ? <p>Nên dịch: <span className="font-semibold text-emerald-700 dark:text-emerald-300">{e.better}</span></p> : null}
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+              {grade.tips ? <div className="rounded-xl bg-teal-50 dark:bg-teal-500/10 text-teal-900 dark:text-teal-100 text-sm p-3"><span className="font-bold">Lời khuyên: </span>{grade.tips}</div> : null}
+            </div>
+          ) : null}
+
+          {showSample ? (
+            <div className="grid sm:grid-cols-2 gap-3 rise">
+              <div className="rounded-xl bg-slate-50 dark:bg-slate-900/60 p-3 text-sm">
+                <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Bản dịch của bạn</p>
+                <p className="whitespace-pre-wrap">{userText.trim() || '(chưa nhập)'}</p>
+              </div>
+              <div className="rounded-xl bg-emerald-50 dark:bg-emerald-500/10 p-3 text-sm">
+                <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-300 mb-1">Bản dịch mẫu</p>
+                <p className="whitespace-pre-wrap">{para.vi}</p>
+              </div>
+            </div>
+          ) : null}
+        </div>
+      )}
+    </div>
+  );
+};
+
 const Practice = ({ app, go }) => {
-  const [mode, setMode] = useState('flash');
+  const [mode, setMode] = useState('trans');
   const [deck, setDeck] = useState('__all');
   const list = useMemo(() => app.words.filter((w) => deck === '__all' || w.deck === deck), [app.words, deck]);
   const s = app.data.settings;
   const tabs = [
-    { id: 'flash', label: 'Flashcard 3D', icon: 'layers' },
+    { id: 'trans', label: 'Luyện dịch', icon: 'swap' },
     { id: 'typing', label: 'Luyện gõ từ', icon: 'keyboard' },
     { id: 'listen', label: 'Luyện nghe', icon: 'headphones' },
-    { id: 'trans', label: 'Luyện dịch', icon: 'swap' },
     { id: 'syn', label: 'Đồng nghĩa', icon: 'link' },
+    { id: 'toeic', label: 'Nghe đục lỗ TOEIC', icon: 'volume' },
+    { id: 'para', label: 'Dịch đoạn văn', icon: 'pencil' },
   ];
   return (
     <div>
       <PageTitle title="Luyện tập" sub="Chọn một chế độ để ghi nhớ từ vựng lâu hơn." right={<DeckSelect app={app} value={deck} onChange={setDeck} />} />
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 mb-4 p-1 rounded-2xl bg-slate-200/70 dark:bg-slate-800">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 mb-4 p-1 rounded-2xl bg-slate-200/70 dark:bg-slate-800">
         {tabs.map((t) => (
           <button
             key={t.id}
@@ -2113,8 +3293,12 @@ const Practice = ({ app, go }) => {
         <Listening key={deck} list={list} app={app} />
       ) : mode === 'trans' ? (
         <Translation key={deck} list={list} app={app} />
-      ) : (
+      ) : mode === 'syn' ? (
         <SynonymPractice key={deck} list={list} app={app} go={go} />
+      ) : mode === 'toeic' ? (
+        <ToeicListen key={deck} list={list} app={app} />
+      ) : (
+        <ParagraphTranslate key={deck} list={list} app={app} />
       )}
     </div>
   );
@@ -2695,7 +3879,7 @@ const writeMeta = (m) => {
   } catch (e) {}
 };
 
-const serializeCloud = (d) => JSON.stringify({ words: d.words, decks: d.decks, stats: d.stats, settings: { ...d.settings, geminiKey: '' } });
+const serializeCloud = (d) => JSON.stringify({ words: d.words, decks: d.decks, stats: d.stats, savedListening: d.savedListening || [], savedPassages: d.savedPassages || [], settings: { ...d.settings, geminiKey: '' } });
 
 const isPristine = (d) =>
   d.stats.points === 0 &&
@@ -2705,6 +3889,14 @@ const isPristine = (d) =>
 const pickWord = (a, b) => {
   if ((a.reps || 0) !== (b.reps || 0)) return (a.reps || 0) > (b.reps || 0) ? a : b;
   return String(a.lastReview || '') >= String(b.lastReview || '') ? a : b;
+};
+
+const mergeSaved = (a, b) => {
+  const map = new Map();
+  [...(Array.isArray(b) ? b : []), ...(Array.isArray(a) ? a : [])].forEach((x) => {
+    if (x && x.id && !map.has(x.id)) map.set(x.id, x);
+  });
+  return Array.from(map.values()).sort((p, q) => (q.createdAt || 0) - (p.createdAt || 0)).slice(0, 15);
 };
 
 const mergeData = (local, remote) => {
@@ -2726,6 +3918,8 @@ const mergeData = (local, remote) => {
     ...local,
     words: Array.from(map.values()),
     decks: Array.from(new Set([...(local.decks || []), ...(remote.decks || [])])),
+    savedListening: mergeSaved(local.savedListening, remote.savedListening),
+    savedPassages: mergeSaved(local.savedPassages, remote.savedPassages),
     stats: {
       ...ls,
       days: Array.from(new Set([...(ls.days || []), ...(rs.days || [])])).sort().slice(-200),
@@ -2802,6 +3996,8 @@ function useCloudSync({ data, setData, notify }) {
       decks: rdata.decks || [],
       stats: { ...base.stats, ...(rdata.stats || {}) },
       settings: { ...base.settings, ...(rdata.settings || {}), geminiKey: cur.settings.geminiKey },
+      savedListening: Array.isArray(rdata.savedListening) ? rdata.savedListening.slice(0, 15) : cur.savedListening || [],
+      savedPassages: Array.isArray(rdata.savedPassages) ? rdata.savedPassages.slice(0, 15) : cur.savedPassages || [],
     };
     dataRef.current = nd;
     setData(nd);
@@ -3304,6 +4500,19 @@ function App() {
     return record;
   }, [data.stats.bestQuiz, data.stats.bestScramble, data.stats.bestMatch]);
 
+  const saveListening = useCallback((item) => {
+    setData((d) => ({ ...d, savedListening: [{ ...item, id: uid(), createdAt: Date.now(), dateKey: dayKey() }, ...(d.savedListening || [])].slice(0, 15) }));
+  }, []);
+  const deleteListening = useCallback((id) => {
+    setData((d) => ({ ...d, savedListening: (d.savedListening || []).filter((x) => x.id !== id) }));
+  }, []);
+  const savePassage = useCallback((item) => {
+    setData((d) => ({ ...d, savedPassages: [{ ...item, id: uid(), createdAt: Date.now(), dateKey: dayKey() }, ...(d.savedPassages || [])].slice(0, 15) }));
+  }, []);
+  const deletePassage = useCallback((id) => {
+    setData((d) => ({ ...d, savedPassages: (d.savedPassages || []).filter((x) => x.id !== id) }));
+  }, []);
+
   const askConfirm = useCallback((text, onYes) => setConfirmState({ text, onYes }), []);
   const resetSample = useCallback(() => {
     setData((d) => ({ ...defaultData(), settings: d.settings }));
@@ -3322,8 +4531,11 @@ function App() {
 
   const due = useMemo(() => data.words.filter((w) => w.nextReview <= today).length, [data.words, today]);
 
+  const modalOpen = !!(addOpen || editing || confirmState || cloud.choice);
+
   const app = {
     data,
+    modalOpen,
     words: data.words,
     stats: data.stats,
     decks,
@@ -3344,6 +4556,10 @@ function App() {
     updateWord,
     deleteWord,
     mergeSynonyms,
+    saveListening,
+    deleteListening,
+    savePassage,
+    deletePassage,
     rateWord,
     finishGame,
     askConfirm,
