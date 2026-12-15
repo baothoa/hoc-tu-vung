@@ -3404,7 +3404,7 @@ const objectsToSets = (objs) => {
   return { sets: Array.from(by, ([name, qs]) => ({ id: uid(), name, createdAt: Date.now(), qs })), bad };
 };
 
-const csvToSets = (text) => {
+const csvToSets = (text, forceName) => {
   const rows = parseCsv(text);
   if (rows.length < 2) throw new Error('File CSV trống hoặc chỉ có dòng tiêu đề.');
   const head = rows[0].map((h) => h.trim().toLowerCase());
@@ -3416,6 +3416,7 @@ const csvToSets = (text) => {
     head.forEach((h, i) => {
       o[h] = r[i] == null ? '' : r[i];
     });
+    if (forceName) o.test_name = forceName;
     return o;
   });
   const res = objectsToSets(objs);
@@ -3460,7 +3461,64 @@ const SAMPLE_EXAM_ROWS = [
 
 const SAMPLE_SET = { id: 'sample', name: 'Đề mẫu mini (Part 1–7)', createdAt: 0, builtin: true, qs: objectsToSets(SAMPLE_EXAM_ROWS).sets[0].qs };
 
-const allExamSets = (app) => [SAMPLE_SET, ...((app.data && app.data.examSets) || [])];
+/* ---- Audio gắn từ máy (chỉ giữ trong phiên làm việc, không lưu blob vào localStorage) ---- */
+const EXAM_AUDIO = { files: {}, full: {}, ver: 0 };
+const AUDIO_NAME_RE = /\.(mp3|wav|m4a|aac|ogg)$/i;
+
+const questionNumFromFile = (name) => {
+  let s = String(name || '').replace(/\.[A-Za-z0-9]{2,4}$/, '');
+  s = s.replace(/test\s*\d+/gi, ' ').replace(/part\s*\d+/gi, ' ').replace(/ets\s*\d{4}/gi, ' ');
+  const inRange = (n) => n >= 1 && n <= 200;
+  const rg = s.match(/(\d{1,3})\s*[-–~]\s*(\d{1,3})/);
+  if (rg) {
+    const a = parseInt(rg[1], 10);
+    const b = parseInt(rg[2], 10);
+    if (inRange(a) && b >= a && b <= 200) return { first: a, last: b };
+  }
+  const all = s.match(/\d+/g);
+  if (!all) return null;
+  const n = parseInt(all[all.length - 1], 10);
+  return inRange(n) ? { first: n, last: n } : null;
+};
+
+const applyExamAudio = (() => {
+  const cache = new WeakMap();
+  return (set) => {
+    const m = EXAM_AUDIO.files[set.id];
+    if (!m || !Object.keys(m).length) return set;
+    const c = cache.get(set);
+    if (c && c.ver === EXAM_AUDIO.ver) return c.out;
+    const out = { ...set, qs: set.qs.map((q) => (q.num && m[q.num] ? { ...q, audio: m[q.num].url } : q)) };
+    cache.set(set, { ver: EXAM_AUDIO.ver, out });
+    return out;
+  };
+})();
+
+const setAudioFor = (setId, nums, file) => {
+  const url = URL.createObjectURL(file);
+  const store = EXAM_AUDIO.files[setId] || {};
+  EXAM_AUDIO.files[setId] = store;
+  nums.forEach((n) => {
+    store[n] = { url, name: file.name };
+  });
+  EXAM_AUDIO.ver += 1;
+};
+
+const clearExamAudio = (setId) => {
+  const urls = new Set();
+  Object.values(EXAM_AUDIO.files[setId] || {}).forEach((a) => urls.add(a.url));
+  if (EXAM_AUDIO.full[setId]) urls.add(EXAM_AUDIO.full[setId].url);
+  urls.forEach((u) => {
+    try {
+      URL.revokeObjectURL(u);
+    } catch (e) {}
+  });
+  delete EXAM_AUDIO.files[setId];
+  delete EXAM_AUDIO.full[setId];
+  EXAM_AUDIO.ver += 1;
+};
+
+const allExamSets = (app) => [SAMPLE_SET, ...((app.data && app.data.examSets) || [])].map(applyExamAudio);
 
 const buildGroups = (qs) => {
   const sorted = qs.map((q, i) => ({ q, i })).sort((a, b) => a.q.part - b.q.part || (a.q.num || a.i) - (b.q.num || b.i) || a.i - b.i);
@@ -3749,7 +3807,7 @@ const EXAM_MODES = {
   part: { label: 'Luyện từng Part', min: 0, parts: [] },
   listening: { label: 'Chỉ luyện Listening (Part 1–4)', min: 45, parts: [1, 2, 3, 4] },
   reading: { label: 'Chỉ luyện Reading (Part 5–7)', min: 75, parts: [5, 6, 7] },
-  full: { label: 'Thi thử như thi thật', min: 120, parts: [1, 2, 3, 4, 5, 6, 7] },
+  full: { label: 'Thi thử như thi thật (Full Test 200 câu - 120 phút)', min: 120, parts: [1, 2, 3, 4, 5, 6, 7] },
 };
 
 const fmtClock = (sec) => {
@@ -3871,6 +3929,8 @@ const ExamRunner = ({ set, mode, part, instant, app, onExit, onRetry }) => {
     return arr;
   }, [groups]);
   const limit = EXAM_MODES[mode].min * 60;
+  const fullAud = mode !== 'part' ? EXAM_AUDIO.full[set.id] || null : null;
+  const fullGroup = useMemo(() => (fullAud ? { key: 'full-audio', part: 0, audio: fullAud.url, text: '' } : null), [fullAud ? fullAud.url : '']);
   const [gi, setGi] = useState(0);
   const [answers, setAnswers] = useState({});
   const [flags, setFlags] = useState({});
@@ -3919,7 +3979,7 @@ const ExamRunner = ({ set, mode, part, instant, app, onExit, onRetry }) => {
   };
 
   const onAudioEnded = () => {
-    if (!autoNext || mode === 'part' || gi >= groups.length - 1) return;
+    if (fullAud || !autoNext || mode === 'part' || gi >= groups.length - 1) return;
     clearTimeout(nextTimer.current);
     nextTimer.current = setTimeout(() => setGi((x) => Math.min(x + 1, groups.length - 1)), 5000);
   };
@@ -3979,6 +4039,13 @@ const ExamRunner = ({ set, mode, part, instant, app, onExit, onRetry }) => {
         <Btn onClick={confirmSubmit} icon="check">Nộp bài</Btn>
       </div>
 
+      {fullGroup ? (
+        <div className={`${CARD} p-4 space-y-2 sticky top-0 z-20`}>
+          <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Audio Listening tổng · {fullAud.name}</p>
+          <AudioPane key="full-audio" group={fullGroup} app={app} autoPlay label="Phát audio tổng" />
+        </div>
+      ) : null}
+
       <div className={`${CARD} p-4`}>
         <div className="flex flex-wrap gap-1.5">
           {flat.map((it) => {
@@ -3994,7 +4061,7 @@ const ExamRunner = ({ set, mode, part, instant, app, onExit, onRetry }) => {
         <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">Xanh: đã làm · Vàng: cắm cờ xem lại · Xám: chưa làm</p>
       </div>
 
-      {isListening && mode !== 'part' ? (
+      {isListening && mode !== 'part' && !fullAud ? (
         <label className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
           <input type="checkbox" checked={autoNext} onChange={(e) => setAutoNext(e.target.checked)} /> Tự chuyển sang nhóm câu sau khi audio kết thúc (5 giây)
         </label>
@@ -4004,7 +4071,7 @@ const ExamRunner = ({ set, mode, part, instant, app, onExit, onRetry }) => {
         <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Part {g.part} · nhóm {gi + 1}/{groups.length}</p>
         {isListening ? (
           <>
-            <AudioPane key={g.key} group={g} app={app} autoPlay={mode !== 'part'} onEnded={onAudioEnded} />
+            {fullAud ? <p className="text-xs text-slate-500 dark:text-slate-400">Audio Listening tổng đang phát liên tục ở thanh phía trên.</p> : <AudioPane key={g.key} group={g} app={app} autoPlay={mode !== 'part'} onEnded={onAudioEnded} />}
             {g.image ? <img src={g.image} alt="Hình minh họa" className="max-h-72 rounded-xl object-contain mx-auto" /> : null}
             {questions}
             {anyShown && g.text ? (
@@ -4547,24 +4614,59 @@ const loadPdfJs = () => {
   return window.__pdfjsLoading;
 };
 
-const pdfToText = async (file) => {
+const loadPdfDoc = async (file) => {
   const lib = await loadPdfJs();
-  const doc = await lib.getDocument({ data: await file.arrayBuffer() }).promise;
-  let out = '';
-  for (let p = 1; p <= doc.numPages; p++) {
-    const page = await doc.getPage(p);
-    const content = await page.getTextContent();
-    let line = '';
-    let lastY = null;
-    content.items.forEach((it) => {
-      const y = it.transform ? Math.round(it.transform[5]) : 0;
-      if (lastY !== null && Math.abs(y - lastY) > 3) line += '\n';
-      line += it.str + (it.hasEOL ? '\n' : ' ');
-      lastY = y;
+  return lib.getDocument({ data: await file.arrayBuffer() }).promise;
+};
+
+/* Đọc một trang PDF, sắp xếp lại dòng theo tọa độ thật (xử lý trang xoay ngược 180° và bố cục 2 cột) */
+const pageToText = async (doc, p) => {
+  const page = await doc.getPage(p);
+  const content = await page.getTextContent();
+  const items = content.items
+    .filter((it) => typeof it.str === 'string' && it.transform)
+    .map((it) => ({ s: it.str, x: it.transform[4], y: it.transform[5], w: it.width || 0, flip: it.transform[0] < 0 || it.transform[3] < 0 }));
+  const real = items.filter((it) => it.s.trim());
+  if (!real.length) return '';
+  const flipped = real.filter((it) => it.flip).length > real.length / 2;
+  const pw = (page.view && page.view[2] - page.view[0]) || Math.max(...real.map((it) => it.x + it.w));
+  const mid = (page.view ? page.view[0] : 0) + pw / 2;
+  const spanning = real.filter((it) => it.x < mid - pw * 0.03 && it.x + it.w > mid + pw * 0.03).length;
+  const lowSide = real.filter((it) => it.x + it.w <= mid + pw * 0.03).length;
+  const highSide = real.filter((it) => it.x >= mid - pw * 0.03).length;
+  const twoCol = spanning <= real.length * 0.02 && lowSide >= real.length * 0.3 && highSide >= real.length * 0.3;
+  const toLines = (arr) => {
+    const sorted = [...arr].sort((a, b) => (flipped ? a.y - b.y : b.y - a.y));
+    const lines = [];
+    sorted.forEach((it) => {
+      const last = lines[lines.length - 1];
+      if (last && Math.abs(last.y - it.y) <= 3) last.items.push(it);
+      else lines.push({ y: it.y, items: [it] });
     });
-    out += `\n--- Trang ${p} ---\n${line}`;
+    return lines
+      .map((ln) => ln.items.sort((a, b) => (flipped ? b.x - a.x : a.x - b.x)).map((it) => it.s).join(' ').replace(/\s+/g, ' ').trim())
+      .filter(Boolean)
+      .join('\n');
+  };
+  if (!twoCol) return toLines(real);
+  const lowCol = real.filter((it) => it.x + it.w / 2 < mid);
+  const highCol = real.filter((it) => it.x + it.w / 2 >= mid);
+  const order = flipped ? [highCol, lowCol] : [lowCol, highCol];
+  return order.map(toLines).filter(Boolean).join('\n');
+};
+
+const pdfRangeText = async (doc, from, to, onProgress) => {
+  let out = '';
+  for (let p = from; p <= to; p++) {
+    if (onProgress) onProgress(p, to);
+    out += `\n--- Trang ${p} ---\n${await pageToText(doc, p)}`;
   }
   return out.trim();
+};
+
+const pdfToText = async (file) => {
+  const doc = await loadPdfDoc(file);
+  return pdfRangeText(doc, 1, doc.numPages);
 };
 
 const chunkText = (text, size = 7000) => {
@@ -4581,105 +4683,626 @@ const chunkText = (text, size = 7000) => {
   return parts;
 };
 
+/* Bảng đáp án dạng "1. A  2. C": chỉ nhận khi chữ cái đứng ngay trước số tiếp theo, dấu phẩy hoặc hết dòng */
 const parseAnswerKey = (txt) => {
   const map = {};
-  const re = /(?:^|[\s,;])(\d{1,3})\s*[.:)\-–]?\s*\(?([A-Da-d])\)?(?=$|[\s,;.])/g;
+  const re = /(?:^|[\s,;])(\d{1,3})\s*[.:)\-–]?\s*\(?([A-Da-d])\)?(?=\s*(?:$|[,;]|\d))/g;
   let m;
-  while ((m = re.exec(txt || ''))) map[parseInt(m[1], 10)] = m[2].toUpperCase();
+  while ((m = re.exec(txt || ''))) {
+    const n = parseInt(m[1], 10);
+    if (n >= 1 && n <= 200 && !map[n]) map[n] = m[2].toUpperCase();
+  }
   return map;
 };
 
-const buildPdfPrompt = (chunk, partHint, key) =>
-  `Bạn là công cụ chuyển đề thi TOEIC (văn bản trích từ PDF) thành JSON. Chỉ trả về một mảng JSON, không giải thích, không dùng markdown.
-Mỗi phần tử là một câu hỏi với các khóa: "part" (số 1-7${partHint ? `, nếu không xác định được thì dùng ${partHint}` : ''}), "question_num" (số câu), "group_id" (các câu chung một đoạn văn/hội thoại cùng một mã ngắn, ví dụ "p3a"; để rỗng nếu câu đứng riêng), "passage_or_transcript" (đoạn văn, hội thoại hoặc script; chỉ điền ở câu đầu của nhóm), "question", "option_a", "option_b", "option_c", "option_d", "answer" (A/B/C/D; lấy từ đáp án bên dưới nếu có, nếu không có thì để rỗng), "translation" (để rỗng).
-Giữ nguyên nội dung tiếng Anh, không bịa thêm câu. Part 1 và 2 có thể để trống option nếu đề không in.
-${key ? `Đáp án:\n${key.slice(0, 3000)}\n` : ''}
-Văn bản đề:
+const partOfNum = (n) => (n >= 1 && n <= 6 ? 1 : n <= 31 ? 2 : n <= 70 ? 3 : n <= 100 ? 4 : n <= 130 ? 5 : n <= 146 ? 6 : n <= 200 ? 7 : 0);
+
+const ETS_STRUCTURE = `Cấu trúc sách ETS TOEIC chính thức: Listening gồm câu 1–100 (Part 1: câu 1–6; Part 2: câu 7–31; Part 3: câu 32–70, mỗi hội thoại 3 câu; Part 4: câu 71–100, mỗi bài nói 3 câu). Reading gồm câu 101–200 (Part 5: câu 101–130; Part 6: câu 131–146, mỗi đoạn 4 câu; Part 7: câu 147–200). Số thứ tự câu in trong sách chính là "question_num" (LC 1–100, RC 101–200).`;
+
+const JSON_KEYS = `Mỗi phần tử có các khóa: "part" (1-7), "question_num", "group_id" (các câu chung một đoạn văn/hội thoại dùng cùng mã dạng "p{part}-{số câu đầu nhóm}", ví dụ "p3-32"; để rỗng nếu câu đứng riêng), "passage_or_transcript", "question", "option_a", "option_b", "option_c", "option_d", "answer" (A/B/C/D, để rỗng nếu không thấy), "translation" (luôn để rỗng).`;
+
+const buildPdfPrompt = (chunk, partHint, key, kind = 'auto', mode = 'exam') => {
+  const head = `Bạn là công cụ chuyển sách đề TOEIC (văn bản trích từ PDF, có thể lẫn lỗi) thành JSON. Chỉ trả về MỘT mảng JSON, không giải thích, không dùng markdown. Giữ nguyên nội dung tiếng Anh, không bịa thêm câu.\n${ETS_STRUCTURE}\n${JSON_KEYS}`;
+  const kindNote = kind === 'lc' ? 'File này là Listening (LC): chỉ có câu 1–100.' : kind === 'rc' ? 'File này là Reading (RC): chỉ có câu 101–200.' : partHint ? `Nếu không xác định được Part thì dùng Part ${partHint}.` : '';
+  if (mode === 'script') {
+    return `${head}
+${kindNote}
+Văn bản dưới đây là phần ĐÁP ÁN / TRANSCRIPT ở cuối sách. Hãy trả về phần tử cho từng câu Part 1–4 tìm thấy:
+- Part 1 (câu 1–6) và Part 2 (câu 7–31): đề bài trong sách không in chữ A/B/C/D. Điền toàn bộ lời thoại của câu đó vào "passage_or_transcript" theo dạng "(A) ... (B) ... (C) ... (D) ..." (Part 2 có câu hỏi/câu nói đầu rồi mới tới (A) (B) (C), hãy ghi câu đó ở đầu). Để "question" và 4 option rỗng. Part 2 chỉ có 3 lựa chọn.
+- Part 3 (32–70) và Part 4 (71–100): đặt toàn bộ script hội thoại/bài nói vào "passage_or_transcript" của CÂU ĐẦU mỗi nhóm 3 câu, các câu còn lại để rỗng nhưng dùng cùng "group_id". Để "question" và option rỗng nếu không có.
+- "answer": lấy theo đúng số câu từ bảng đáp án hoặc dòng "Answer" trong văn bản.
+Văn bản:
 """
 ${chunk}
 """`;
+  }
+  return `${head}
+${kindNote}
+Văn bản dưới đây là phần ĐỀ THI. Quy tắc:
+- Bỏ qua Part 1 và Part 2 (sách không in nội dung, sẽ lấy từ Transcript ở bước khác).
+- Part 3 và 4: lấy "question" và 4 option từ đề; "group_id" theo nhóm 3 câu.
+- Part 5: lấy câu và 4 option. Part 6 và 7: đặt đoạn văn/bài đọc vào "passage_or_transcript" của câu đầu nhóm; các câu cùng đoạn dùng chung "group_id"; câu hỏi có nhiều đoạn (double/triple passage) thì gộp các đoạn vào cùng nhóm.
+- "answer": để rỗng nếu không có đáp án trong văn bản.
+Văn bản:
+"""
+${chunk}
+"""`;
+};
 
-const PdfImport = ({ app, onDone }) => {
+const fixExamRows = (rows) => {
+  const by = new Map();
+  const loose = [];
+  const keys = ['part', 'question_num', 'group_id', 'passage_or_transcript', 'question', 'option_a', 'option_b', 'option_c', 'option_d', 'answer', 'translation'];
+  rows.forEach((r) => {
+    if (!r || typeof r !== 'object') return;
+    const n = parseInt(r.question_num, 10);
+    const o = {};
+    keys.forEach((k) => {
+      o[k] = r[k] == null ? '' : String(r[k]).trim();
+    });
+    if (!(n >= 1)) {
+      loose.push(o);
+      return;
+    }
+    const cur = by.get(n) || {};
+    keys.forEach((k) => {
+      if (o[k]) cur[k] = o[k];
+    });
+    cur.question_num = String(n);
+    by.set(n, cur);
+  });
+  const out = Array.from(by.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([n, o]) => {
+      const part = partOfNum(n);
+      if (part) o.part = String(part);
+      if (part === 1 || part === 2) o.group_id = '';
+      else if (part === 3) o.group_id = `p3-${32 + Math.floor((n - 32) / 3) * 3}`;
+      else if (part === 4) o.group_id = `p4-${71 + Math.floor((n - 71) / 3) * 3}`;
+      else if (part === 6) o.group_id = `p6-${131 + Math.floor((n - 131) / 4) * 4}`;
+      return o;
+    });
+  return [...out, ...loose];
+};
+
+const SaveTarget = ({ app, target, setTarget }) => {
+  const mine = (app.data.examSets || []).filter((x) => !x.builtin);
+  const merge = target.mode === 'merge';
+  return (
+    <div className="rounded-xl bg-slate-50 dark:bg-slate-900/60 p-3 space-y-2">
+      <p className="text-sm font-semibold">Lưu vào</p>
+      <div className="flex gap-2 flex-wrap">
+        <Chip active={!merge} onClick={() => setTarget({ mode: 'new', id: '' })}>Tạo bộ đề mới</Chip>
+        <Chip active={merge} onClick={() => mine.length && setTarget({ mode: 'merge', id: target.id || mine[0].id })}>Gộp vào bộ đề đã có</Chip>
+      </div>
+      {merge ? (
+        <select id="exam-target" className={INPUT} value={target.id} onChange={(e) => setTarget({ mode: 'merge', id: e.target.value })}>
+          {mine.map((s) => <option key={s.id} value={s.id}>{`${s.name} (${s.qs.length} câu)`}</option>)}
+        </select>
+      ) : null}
+      <p className="text-xs text-slate-500 dark:text-slate-400">
+        {merge ? 'Câu mới sẽ bổ sung vào bộ đề đã chọn; trùng số câu thì ghi đè bản cũ, rồi sắp xếp từ câu 1 đến câu 200.' : mine.length ? 'Nhập xong LC, hãy chọn “Gộp vào bộ đề đã có” để thêm RC vào cùng bộ đề (đủ 200 câu).' : 'Chưa có bộ đề nào để gộp. Hãy tạo bộ đề mới trước (ví dụ nhập LC).'}
+      </p>
+    </div>
+  );
+};
+
+const RangeBox = ({ id, title, total, from, to, setFrom, setTo, onExtract, busy }) => (
+  <div className="flex flex-wrap items-end gap-2">
+    <span className="basis-full text-sm font-semibold">{title}</span>
+    <label className="text-xs font-semibold text-slate-500">Từ trang
+      <input id={`${id}-from`} type="number" min="1" max={total} className={`${INPUT} !w-24 mt-1`} value={from} onChange={(e) => setFrom(e.target.value)} />
+    </label>
+    <label className="text-xs font-semibold text-slate-500">Đến trang
+      <input id={`${id}-to`} type="number" min="1" max={total} className={`${INPUT} !w-24 mt-1`} value={to} onChange={(e) => setTo(e.target.value)} />
+    </label>
+    <Btn variant="soft" icon="file" onClick={onExtract} disabled={!!busy}>Trích xuất khoảng trang này</Btn>
+  </div>
+);
+
+const PdfImport = ({ app, target, onDone }) => {
+  const [pdf, setPdf] = useState(null);
   const [text, setText] = useState('');
   const [key, setKey] = useState('');
   const [name, setName] = useState('');
+  const [kind, setKind] = useState('auto');
   const [partHint, setPartHint] = useState('');
+  const [from, setFrom] = useState('1');
+  const [to, setTo] = useState('1');
+  const [kFrom, setKFrom] = useState('1');
+  const [kTo, setKTo] = useState('1');
   const [provider, setProvider] = useState(app.sampleInfo.ok ? 'claude' : 'gemini');
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
-  const readPdf = async (e, setter) => {
+  const emptyMsg = 'Không có chữ trong khoảng trang này. PDF có thể là ảnh scan, hãy dùng bản PDF bôi đen được chữ.';
+  const clampRange = (a, b) => {
+    const total = pdf ? pdf.total : 0;
+    const x = parseInt(a, 10);
+    const y = parseInt(b, 10);
+    if (!pdf) throw new Error('Hãy chọn file PDF trước.');
+    if (!(x >= 1 && y >= x && y <= total)) throw new Error(`Khoảng trang không hợp lệ (file có ${total} trang).`);
+    if (y - x + 1 > 60) throw new Error('Mỗi lần chỉ nên trích tối đa 60 trang (khoảng 1 Test).');
+    return [x, y];
+  };
+  const pickPdf = async (e) => {
     const f = e.target.files && e.target.files[0];
     e.target.value = '';
     if (!f) return;
     setErr('');
-    setBusy('Đang đọc PDF…');
+    setBusy('Đang mở PDF…');
+    try {
+      const doc = await loadPdfDoc(f);
+      setPdf({ doc, total: doc.numPages, name: f.name });
+      setFrom('1');
+      setTo(String(Math.min(doc.numPages, 25)));
+      setKFrom(String(Math.max(1, doc.numPages - 24)));
+      setKTo(String(doc.numPages));
+      if (!name) setName(f.name.replace(/\.pdf$/i, ''));
+      if (/\bLC\b|listening/i.test(f.name)) setKind('lc');
+      else if (/\bRC\b|reading/i.test(f.name)) setKind('rc');
+      if (doc.numPages <= 30) {
+        setBusy('Đang trích xuất…');
+        const t = await pdfRangeText(doc, 1, doc.numPages);
+        if (!t.replace(/--- Trang \d+ ---/g, '').trim()) throw new Error(emptyMsg);
+        setText(t);
+      }
+    } catch (e2) {
+      setErr(e2 && e2.message ? e2.message : 'Không đọc được PDF.');
+    }
+    setBusy('');
+  };
+  const extractInto = async (a, b, setter) => {
+    setErr('');
+    try {
+      const [x, y] = clampRange(a, b);
+      setBusy('Đang trích xuất…');
+      const t = await pdfRangeText(pdf.doc, x, y, (p, last) => setBusy(`Đang đọc trang ${p}/${last}…`));
+      if (!t.replace(/--- Trang \d+ ---/g, '').trim()) throw new Error(emptyMsg);
+      setter(t);
+    } catch (e2) {
+      setErr(e2 && e2.message ? e2.message : 'Không đọc được PDF.');
+    }
+    setBusy('');
+  };
+  const pickKeyPdf = async (e) => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    setErr('');
+    setBusy('Đang đọc PDF đáp án…');
     try {
       const t = await pdfToText(f);
-      if (t.replace(/--- Trang \d+ ---/g, '').trim().length < 50) throw new Error('PDF này là ảnh scan, không có chữ để trích. Hãy dùng bản PDF có thể bôi đen chữ, hoặc OCR trước.');
-      setter(t);
-      if (!name) setName(f.name.replace(/\.pdf$/i, ''));
+      if (!t.replace(/--- Trang \d+ ---/g, '').trim()) throw new Error(emptyMsg);
+      setKey(t);
     } catch (e2) {
       setErr(e2 && e2.message ? e2.message : 'Không đọc được PDF.');
     }
     setBusy('');
   };
   const finish = (rows) => {
+    const fixed = fixExamRows(rows);
     const km = parseAnswerKey(key);
-    const fixed = rows.map((o) => ({ ...o, test_name: name.trim() || 'Đề từ PDF', part: o.part || partHint, answer: o.answer || km[parseInt(o.question_num, 10)] || '' }));
-    const { sets, bad } = objectsToSets(fixed);
-    if (!sets.length) throw new Error('Không nhận diện được câu nào có đáp án. Hãy dán thêm bảng đáp án rồi thử lại.');
-    app.addExamSets(sets);
-    app.notify(`Đã nhập ${sets[0].qs.length} câu từ PDF${bad ? `, bỏ qua ${bad} câu thiếu đáp án/Part` : ''}.`);
-    onDone(sets[0].id);
+    const objs = fixed.map((o) => {
+      const n = parseInt(o.question_num, 10);
+      return { ...o, test_name: name.trim() || 'Đề từ PDF', part: o.part || partHint, answer: o.answer || km[n] || '' };
+    });
+    const { sets, bad } = objectsToSets(objs);
+    if (!sets.length) throw new Error('Không nhận diện được câu nào có đáp án. Hãy trích thêm trang Đáp án / Transcript hoặc dán bảng đáp án rồi thử lại.');
+    const qs = sets[0].qs;
+    const merge = target.mode === 'merge' && target.id;
+    const id = app.saveExamQs(merge ? target.id : null, name.trim() || 'Đề từ PDF', qs);
+    app.notify(`Đã ${merge ? 'gộp' : 'nhập'} ${qs.length} câu từ PDF${bad ? `, bỏ qua ${bad} câu thiếu đáp án` : ''}.`);
+    onDone(id);
   };
   const run = async () => {
     setErr('');
-    try {
-      const chunks = chunkText(text);
-      const rows = [];
-      for (let i = 0; i < chunks.length; i++) {
-        setBusy(`AI đang chuyển đổi phần ${i + 1}/${chunks.length}…`);
-        const raw = await aiText(app, provider, buildPdfPrompt(chunks[i], partHint, key), 0.1);
+    const jobs = chunkText(text).map((c) => ({ c, mode: 'exam' }));
+    if (key.trim().length > 200 && kind !== 'rc') chunkText(key).forEach((c) => jobs.push({ c, mode: 'script' }));
+    const rows = [];
+    let fail = 0;
+    let lastErr = null;
+    for (let i = 0; i < jobs.length; i++) {
+      setBusy(`AI đang xử lý ${i + 1}/${jobs.length}…`);
+      try {
+        const raw = await aiText(app, provider, buildPdfPrompt(jobs[i].c, partHint, key, kind, jobs[i].mode), 0.1);
         const arr = extractJson(raw);
         if (Array.isArray(arr)) rows.push(...arr);
+        else fail++;
+      } catch (e) {
+        fail++;
+        lastErr = e;
       }
+    }
+    try {
+      if (!rows.length) throw lastErr || new Error('AI không trả về câu hỏi nào.');
       finish(rows);
+      if (fail) app.notify(`Có ${fail}/${jobs.length} phần AI xử lý lỗi, có thể thiếu một số câu.`);
     } catch (e) {
       setErr(e && e.message ? e.message : 'Chuyển đổi thất bại.');
     }
     setBusy('');
   };
-  const fileBtn = (id, label, setter) => (
+  const jobCount = (text.trim() ? chunkText(text).length : 0) + (key.trim().length > 200 && kind !== 'rc' ? chunkText(key).length : 0);
+  const fileBtn = (id, label, onChange) => (
     <label className={`inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold cursor-pointer transition ${VARIANTS.soft}`}>
       <Icon n="upload" size={18} /> {label}
-      <input id={id} type="file" accept=".pdf,application/pdf" className="sr-only" onChange={(e) => readPdf(e, setter)} />
+      <input id={id} type="file" accept=".pdf,application/pdf" className="sr-only" onChange={onChange} />
     </label>
   );
   return (
     <div className="rounded-2xl border border-slate-200 dark:border-slate-700 p-4 space-y-3">
-      <p className="text-sm text-slate-600 dark:text-slate-300">Chọn file PDF đề thi (và PDF đáp án nếu có). App trích chữ ngay trên máy bạn rồi nhờ AI chia thành câu hỏi. File phải là PDF có chữ, không phải ảnh scan. PDF không có audio nên phần nghe dùng giọng đọc của trình duyệt.</p>
-      <div className="flex gap-2 flex-wrap">
-        {fileBtn('pdf-test', 'Chọn PDF đề', setText)}
-        {fileBtn('pdf-key', 'Chọn PDF đáp án', setKey)}
+      <p className="text-sm text-slate-600 dark:text-slate-300">Dành cho sách ETS tách file LC.pdf (câu 1–100) và RC.pdf (câu 101–200). Chọn file, nhập khoảng trang của một Test rồi trích xuất. Phần Đáp án / Transcript lấy từ chính các trang cuối của file. PDF phải có chữ, không phải ảnh scan. PDF không có audio nên phần nghe dùng giọng đọc của trình duyệt.</p>
+      <div className="flex gap-2 flex-wrap items-center">
+        {fileBtn('pdf-test', 'Chọn file PDF (LC hoặc RC)', pickPdf)}
+        {pdf ? <span className="text-sm font-semibold text-teal-700 dark:text-teal-300">{pdf.name}: {pdf.total} trang</span> : null}
       </div>
-      <div className="grid sm:grid-cols-2 gap-3">
-        <Field label="Tên bộ đề"><input id="pdf-name" className={INPUT} value={name} onChange={(e) => setName(e.target.value)} placeholder="ETS 2026 Test 1" /></Field>
-        <Field label="Part (nếu đề chỉ có một Part)">
+      {pdf ? (
+        <div className="space-y-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 p-3">
+          <RangeBox id="pdf-range" title="Trích xuất phần đề (khoảng 12–25 trang cho một Test)" total={pdf.total} from={from} to={to} setFrom={setFrom} setTo={setTo} busy={busy} onExtract={() => extractInto(from, to, setText)} />
+          <RangeBox id="pdf-key-range" title="Trích xuất phần Đáp án / Transcript (từ trang … đến trang …)" total={pdf.total} from={kFrom} to={kTo} setFrom={setKFrom} setTo={setKTo} busy={busy} onExtract={() => extractInto(kFrom, kTo, setKey)} />
+        </div>
+      ) : null}
+      <div className="grid sm:grid-cols-3 gap-3">
+        <Field label="Tên bộ đề (khi tạo mới)"><input id="pdf-name" className={INPUT} value={name} onChange={(e) => setName(e.target.value)} placeholder="ETS 2023 - Test 1" /></Field>
+        <Field label="Loại file">
+          <select id="pdf-kind" className={INPUT} value={kind} onChange={(e) => setKind(e.target.value)}>
+            <option value="auto">Tự nhận biết</option>
+            <option value="lc">LC (câu 1–100)</option>
+            <option value="rc">RC (câu 101–200)</option>
+          </select>
+        </Field>
+        <Field label="Part (nếu không theo số câu ETS)">
           <select id="pdf-part" className={INPUT} value={partHint} onChange={(e) => setPartHint(e.target.value)}>
             <option value="">Tự nhận biết</option>
             {[1, 2, 3, 4, 5, 6, 7].map((p) => <option key={p} value={p}>Part {p}</option>)}
           </select>
         </Field>
       </div>
-      <Field label="Văn bản đề (có thể sửa lỗi trích xuất)"><textarea id="pdf-text" className={`${INPUT} font-mono text-xs min-h-32`} value={text} onChange={(e) => setText(e.target.value)} placeholder="Chọn PDF hoặc dán văn bản đề vào đây…" /></Field>
-      <Field label="Đáp án (dạng 1. A  2. C …, có thể dán tay)"><textarea id="pdf-key-text" className={`${INPUT} font-mono text-xs min-h-20`} value={key} onChange={(e) => setKey(e.target.value)} placeholder="1. A  2. C  3. B …" /></Field>
+      <Field label="Văn bản đề (có thể sửa lỗi trích xuất)"><textarea id="pdf-text" className={`${INPUT} font-mono text-xs min-h-32`} value={text} onChange={(e) => setText(e.target.value)} placeholder="Chọn PDF rồi trích xuất, hoặc dán văn bản đề vào đây…" /></Field>
+      <Field label="Đáp án / Transcript (bảng 1. A  2. C … và lời thoại Part 1–4)"><textarea id="pdf-key-text" className={`${INPUT} font-mono text-xs min-h-24`} value={key} onChange={(e) => setKey(e.target.value)} placeholder="Trích xuất từ các trang cuối của PDF hoặc dán tay…" /></Field>
+      <div>{fileBtn('pdf-key', 'Hoặc chọn PDF đáp án khác', pickKeyPdf)}</div>
       <AiSource app={app} provider={provider} setProvider={setProvider} keyId="pdf-gemini-key" />
       <div className="flex gap-2 flex-wrap items-center">
-        <Btn onClick={run} disabled={!text.trim() || !!busy} icon="sparkles">{busy || 'Chuyển thành bộ đề'}</Btn>
-        <span className="text-xs text-slate-500">{text ? `${chunkText(text).length} lượt gọi AI` : ''}</span>
+        <Btn onClick={run} disabled={!text.trim() || !!busy} icon="sparkles">{busy || (target.mode === 'merge' ? 'Chuyển và gộp vào bộ đề đã chọn' : 'Chuyển thành bộ đề')}</Btn>
+        <span className="text-xs text-slate-500">{jobCount ? `${jobCount} lượt gọi AI` : ''}</span>
       </div>
       {err ? <div className="rounded-xl bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-300 text-sm p-3">{err}</div> : null}
-      <PasteFallback app={app} prompt={buildPdfPrompt(chunkText(text)[0] || '(dán văn bản đề vào đây)', partHint, key)} textId="pdf-paste" label="Không có API Key: dán JSON từng phần (phần đầu của đề)" onText={(t) => { const arr = extractJson(t); if (!Array.isArray(arr)) throw new Error('JSON phải là một mảng câu hỏi.'); finish(arr); }} />
+      <PasteFallback app={app} prompt={buildPdfPrompt(chunkText(text)[0] || '(dán văn bản đề vào đây)', partHint, key, kind, 'exam')} textId="pdf-paste" label="Không có API Key: dán JSON từng phần (phần đầu của đề)" onText={(t) => { const arr = extractJson(t); if (!Array.isArray(arr)) throw new Error('JSON phải là một mảng câu hỏi.'); finish(arr); }} />
+    </div>
+  );
+};
+
+/* ---- Tự dò mốc cắt từ file audio ETS đầy đủ (MP3 CBR) bằng khoảng lặng, rồi cắt theo byte ---- */
+const ETS_STEP = 0.05;
+
+const etsSegment = (db) => {
+  const n = db.length;
+  const sil = (i) => db[i] < -52;
+  const runs = [];
+  for (let i = 0; i < n; ) {
+    if (sil(i)) {
+      let j = i;
+      while (j < n && sil(j)) j++;
+      runs.push([i * ETS_STEP, j * ETS_STEP, (j - i) * ETS_STEP]);
+      i = j;
+    } else i++;
+  }
+  const segs = [];
+  for (let i = 0; i < n; ) {
+    if (!sil(i)) {
+      let j = i;
+      for (;;) {
+        let k = j;
+        while (k < n && !sil(k)) k++;
+        let g = k;
+        while (g < n && sil(g)) g++;
+        if ((g - k) * ETS_STEP < 0.9 && g < n) j = g;
+        else {
+          j = k;
+          break;
+        }
+      }
+      segs.push([i * ETS_STEP, j * ETS_STEP]);
+      i = j;
+    } else i++;
+  }
+  const segBefore = (t) => {
+    let r = null;
+    for (const s of segs) if (s[1] <= t + 0.01) r = s;
+    return r;
+  };
+  const warn = [];
+  let big = runs.filter((r) => r[2] >= 7.5);
+  if (big.length < 69) throw new Error(`Chỉ tìm thấy ${big.length}/69 khoảng lặng 8 giây của Part 3–4. File này có thể không phải audio Listening ETS đầy đủ.`);
+  big = big.slice(-69);
+  const two = runs.filter((r) => r[2] >= 1.5 && r[2] <= 3.5 && r[0] > big[0][0] - 90);
+  const p5 = runs.filter((r) => r[2] >= 4.9 && r[2] <= 5.3);
+  const prevLen = (r) => {
+    const s = segBefore(r[0]);
+    return s ? s[1] - s[0] : 0;
+  };
+  const p1 = p5.filter((r) => prevLen(r) >= 8 && r[0] < big[0][0]).slice(0, 6);
+  if (p1.length < 6) throw new Error('Không nhận ra đủ 6 câu Part 1.');
+  const p2 = p5.filter((r) => r[0] > p1[5][1] + 10 && r[0] < big[0][0] - 30);
+  if (p2.length !== 25) warn.push(`Part 2 tìm thấy ${p2.length}/25 câu`);
+  if (p2.length < 1) throw new Error('Không nhận ra Part 2.');
+  const convStart = (t2) => {
+    const s = segBefore(t2);
+    const ps = segs.filter((x) => x[1] < s[0] - 0.5);
+    const p = ps[ps.length - 1];
+    return p && p[1] - p[0] < 8 ? p[0] : s[0];
+  };
+  const cuts = [];
+  const s1 = segBefore(p1[0][0]);
+  const pr = segs.filter((x) => x[1] < s1[0] - 0.4);
+  const lastPr = pr[pr.length - 1];
+  const st1 = lastPr && lastPr[1] - lastPr[0] < 3 ? lastPr[0] : s1[0];
+  const st = [st1, ...p1.slice(0, 5).map((r) => r[1])];
+  p1.forEach((r, k) => cuts.push({ label: String(k + 1).padStart(3, '0'), part: 1, s: st[k], e: r[1], nums: [k + 1] }));
+  let k2 = -1;
+  segs.forEach((s, idx) => {
+    if (s[1] <= p2[0][0] + 0.01) k2 = idx;
+  });
+  while (k2 > 0 && segs[k2][1] - segs[k2][0] < 15) k2--;
+  let s2 = segs[k2 + 1][0];
+  p2.forEach((r, j) => {
+    cuts.push({ label: String(7 + j).padStart(3, '0'), part: 2, s: s2, e: r[1], nums: [7 + j] });
+    s2 = r[1];
+  });
+  const twoFirst = two.filter((r) => r[0] < big[0][0]);
+  if (!twoFirst.length) throw new Error('Không nhận ra điểm bắt đầu Part 3.');
+  const g0 = convStart(twoFirst[twoFirst.length - 1][0]);
+  const t14 = two.filter((r) => r[0] > big[39][0] - 60 && r[0] < big[39][0]);
+  if (!t14.length) throw new Error('Không nhận ra điểm bắt đầu Part 4.');
+  const g13 = convStart(t14[t14.length - 1][0]);
+  let prev = 0;
+  for (let g = 0; g < 23; g++) {
+    const s = g === 0 ? g0 : g === 13 ? g13 : prev;
+    const e = big[g * 3 + 2][1];
+    const q = g < 13 ? 32 + 3 * g : 71 + 3 * (g - 13);
+    cuts.push({ label: `${String(q).padStart(3, '0')}-${String(q + 2).padStart(3, '0')}`, part: g < 13 ? 3 : 4, s, e, nums: [q, q + 1, q + 2] });
+    prev = e;
+  }
+  return { cuts, warn };
+};
+
+/* Lập chỉ mục frame của MP3 (CBR): biết chính xác byte của từng frame, mỗi frame = 1152 mẫu */
+const mp3Index = async (file) => {
+  const buf = new Uint8Array(await file.arrayBuffer());
+  let off = 0;
+  if (buf[0] === 0x49 && buf[1] === 0x44 && buf[2] === 0x33) off = 10 + (((buf[6] & 127) << 21) | ((buf[7] & 127) << 14) | ((buf[8] & 127) << 7) | (buf[9] & 127));
+  const rates = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0];
+  const srs = [44100, 48000, 32000, 0];
+  const offs = [];
+  let sr = 0;
+  let p = off;
+  while (p + 4 <= buf.length) {
+    const ok = buf[p] === 0xff && (buf[p + 1] & 0xe0) === 0xe0 && ((buf[p + 1] >> 1) & 3) === 1 && ((buf[p + 1] >> 3) & 3) === 3 && rates[(buf[p + 2] >> 4) & 15] && srs[(buf[p + 2] >> 2) & 3];
+    if (!ok) {
+      p++;
+      continue;
+    }
+    const s = srs[(buf[p + 2] >> 2) & 3];
+    if (!sr) sr = s;
+    if (s !== sr) {
+      p++;
+      continue;
+    }
+    offs.push(p);
+    p += Math.floor((144000 * rates[(buf[p + 2] >> 4) & 15]) / sr) + ((buf[p + 2] >> 1) & 1);
+  }
+  if (offs.length < 1000) throw new Error('Không đọc được cấu trúc MP3 (cần MP3 chuẩn MPEG-1 Layer 3).');
+  const first = String.fromCharCode(...buf.subarray(offs[0], offs[0] + 200));
+  if (first.indexOf('Xing') >= 0) throw new Error('File MP3 này là VBR (bitrate thay đổi) nên không cắt chính xác được. Hãy dùng file CBR hoặc gắn audio tổng.');
+  if (first.indexOf('Info') >= 0) offs.shift();
+  return { buf, offs, sr, spf: 1152 / sr };
+};
+
+const decodeEnergy = async (ix, onProgress) => {
+  const { buf, offs, spf } = ix;
+  const total = offs.length * spf;
+  const db = new Float32Array(Math.ceil(total / ETS_STEP) + 40).fill(-120);
+  const AC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  if (!AC) throw new Error('Trình duyệt không hỗ trợ giải mã audio (OfflineAudioContext).');
+  const FR = 9000;
+  for (let i0 = 0; i0 < offs.length; i0 += FR) {
+    const i1 = Math.min(offs.length, i0 + FR);
+    const b1 = i1 < offs.length ? offs[i1] : buf.length;
+    let dec = null;
+    try {
+      dec = await new AC(1, 1, 22050).decodeAudioData(buf.slice(offs[i0], b1).buffer);
+    } catch (e) {
+      dec = null;
+    }
+    if (dec) {
+      const d = dec.getChannelData(0);
+      const fr = Math.round(ETS_STEP * dec.sampleRate);
+      const base = Math.round((i0 * spf) / ETS_STEP);
+      const cnt = Math.floor(d.length / fr);
+      for (let i = 0; i < cnt; i++) {
+        let sum = 0;
+        for (let k = i * fr; k < (i + 1) * fr; k++) sum += d[k] * d[k];
+        db[base + i] = 20 * Math.log10(Math.sqrt(sum / fr) + 1e-6);
+      }
+    }
+    if (onProgress) onProgress(i1 / offs.length);
+    await new Promise((r) => setTimeout(r, 0));
+  }
+  return { db: db.subarray(0, Math.floor(total / ETS_STEP)), total };
+};
+
+const autoCutExamAudio = async (file, setId, validNums, onProgress) => {
+  const ix = await mp3Index(file);
+  const { db } = await decodeEnergy(ix, onProgress);
+  const { cuts, warn } = etsSegment(db);
+  const { buf, offs, spf } = ix;
+  let made = 0;
+  for (const c of cuts) {
+    const nums = c.nums.filter((n) => validNums.has(n));
+    if (!nums.length) continue;
+    const f0 = Math.max(0, Math.min(offs.length - 1, Math.round(Math.max(0, c.s - 0.15) / spf)));
+    const f1 = Math.max(f0 + 1, Math.min(offs.length, Math.round(c.e / spf)));
+    const b1 = f1 < offs.length ? offs[f1] : buf.length;
+    setAudioFor(setId, nums, new File([buf.subarray(offs[f0], b1)], `${c.label}.mp3`, { type: 'audio/mpeg' }));
+    made += 1;
+  }
+  return { made, warn, cuts };
+};
+
+const AudioAttach = ({ app, set, onChange }) => {
+  const [info, setInfo] = useState('');
+  const [skipped, setSkipped] = useState([]);
+  const [cutBusy, setCutBusy] = useState('');
+  const nums = useMemo(() => new Set(set.qs.map((q) => q.num).filter(Boolean)), [set]);
+  const groups = buildGroups(set.qs).filter((g) => g.part <= 4);
+  const store = EXAM_AUDIO.files[set.id] || {};
+  const full = EXAM_AUDIO.full[set.id];
+  const attachedCount = groups.filter((g) => g.qs.some((q) => q.num && store[q.num])).length;
+
+  const onMany = (e) => {
+    const files = Array.from(e.target.files || []).filter((f) => /^audio\//.test(f.type) || AUDIO_NAME_RE.test(f.name));
+    e.target.value = '';
+    if (!files.length) {
+      setInfo('Không thấy file audio (.mp3, .wav, .m4a) nào trong lựa chọn. Nếu audio đang ở dạng .rar, hãy giải nén trước.');
+      return;
+    }
+    if (files.every((f) => /^\s*test\s*\d+\s*$/i.test(f.name.replace(/\.[^.]+$/, '')))) {
+      attachFull(files);
+      return;
+    }
+    let ok = 0;
+    const bad = [];
+    files.forEach((f) => {
+      const r = questionNumFromFile(f.name);
+      if (!r) {
+        bad.push(f.name);
+        return;
+      }
+      const list = [];
+      for (let n = r.first; n <= r.last; n++) if (nums.has(n)) list.push(n);
+      if (!list.length) {
+        bad.push(f.name);
+        return;
+      }
+      setAudioFor(set.id, list, f);
+      ok += 1;
+    });
+    setSkipped(bad);
+    onChange();
+    setInfo(ok ? `Đã gắn thành công ${ok} file audio cho bộ đề ${set.name}${bad.length ? `. ${bad.length} file chưa khớp số câu, hãy gắn thủ công bên dưới` : ''}.` : 'Không file nào khớp với số câu của bộ đề này. Hãy đặt tên theo số câu (001.mp3, Q032.mp3, 032-034.mp3) hoặc gắn thủ công bên dưới.');
+    app.notify(ok ? `Đã gắn thành công ${ok} file audio cho bộ đề ${set.name}` : 'Chưa có file nào khớp số câu.');
+  };
+  const attachFull = (files) => {
+    const testNo = (x) => {
+      const m = String(x).match(/test\s*0*(\d{1,2})/i);
+      return m ? parseInt(m[1], 10) : null;
+    };
+    let f = files.length === 1 ? files[0] : files.find((x) => testNo(x.name) !== null && testNo(x.name) === testNo(set.name));
+    if (!f) {
+      setInfo(`Bạn chọn ${files.length} file audio tổng nhưng không có file nào khớp tên bộ đề “${set.name}”. Hãy đặt tên bộ đề có “Test N” (ví dụ ETS 2023 - Test 1) hoặc chọn đúng 1 file.`);
+      return;
+    }
+    if (EXAM_AUDIO.full[set.id]) {
+      try {
+        URL.revokeObjectURL(EXAM_AUDIO.full[set.id].url);
+      } catch (e2) {}
+    }
+    EXAM_AUDIO.full[set.id] = { url: URL.createObjectURL(f), name: f.name };
+    EXAM_AUDIO.ver += 1;
+    onChange();
+    setInfo(`Đã gắn file audio tổng “${f.name}” cho bộ đề ${set.name}. Thanh phát chung sẽ hiện ở đầu phòng thi Listening.`);
+    app.notify('Đã gắn file audio tổng cho bộ đề.');
+  };
+  const onFull = (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (files.length) attachFull(files);
+  };
+  const onAutoCut = async (e) => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    setSkipped([]);
+    try {
+      setCutBusy('Đang phân tích 0%…');
+      const r = await autoCutExamAudio(f, set.id, nums, (x) => setCutBusy(`Đang phân tích ${Math.round(x * 100)}%…`));
+      onChange();
+      setInfo(`Đã tự cắt và gắn ${r.made} đoạn audio (Part 1–4) cho bộ đề ${set.name}.${r.warn.length ? ` Lưu ý: ${r.warn.join('; ')}.` : ''} Hãy nghe thử vài đoạn, nhất là các nhóm đầu Part 3 và Part 4.`);
+      app.notify(`Đã tự cắt ${r.made} đoạn audio cho bộ đề.`);
+    } catch (e2) {
+      setInfo(`Không tự cắt được: ${e2 && e2.message ? e2.message : 'lỗi không xác định'}`);
+    }
+    setCutBusy('');
+  };
+  const onGroup = (g, e) => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    const list = g.qs.map((q) => q.num).filter(Boolean);
+    if (!list.length) {
+      app.notify('Nhóm câu này chưa có số câu (question_num) nên không gắn được.');
+      return;
+    }
+    setAudioFor(set.id, list, f);
+    onChange();
+    setInfo(`Đã gắn “${f.name}” cho câu ${list[0]}${list.length > 1 ? `–${list[list.length - 1]}` : ''}.`);
+  };
+  const removeGroup = (g) => {
+    const st = EXAM_AUDIO.files[set.id] || {};
+    g.qs.forEach((q) => {
+      if (q.num) delete st[q.num];
+    });
+    EXAM_AUDIO.ver += 1;
+    onChange();
+  };
+  const fileCls = `inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold cursor-pointer transition ${VARIANTS.soft}`;
+  return (
+    <div className="space-y-2">
+      <div className="flex gap-2 flex-wrap">
+        <label className={fileCls}>
+          <Icon n="volume" size={18} /> Gắn file Audio (MP3)
+          <input id="exam-audio-many" type="file" accept="audio/*,.mp3,.wav,.m4a" multiple className="sr-only" onChange={onMany} />
+        </label>
+        <label className={fileCls}>
+          <Icon n="file" size={18} /> Chọn cả thư mục audio
+          <input id="exam-audio-dir" type="file" multiple webkitdirectory="" directory="" className="sr-only" onChange={onMany} />
+        </label>
+        <label className={`${fileCls} ${cutBusy ? 'opacity-60 pointer-events-none' : ''}`}>
+          <Icon n="sparkles" size={18} /> {cutBusy || 'Tự cắt từ file Test (MP3 45 phút)'}
+          <input id="exam-audio-autocut" type="file" accept="audio/mpeg,.mp3" className="sr-only" onChange={onAutoCut} />
+        </label>
+        <label className={fileCls}>
+          <Icon n="clock" size={18} /> Gắn 1 file Audio tổng (45 phút)
+          <input id="exam-audio-full" type="file" accept="audio/*,.mp3,.wav,.m4a" multiple className="sr-only" onChange={onFull} />
+        </label>
+        {attachedCount || full ? <Btn variant="outline" icon="trash" onClick={() => { clearExamAudio(set.id); setInfo('Đã gỡ toàn bộ audio đã gắn cho bộ đề này.'); setSkipped([]); onChange(); }}>Gỡ audio đã gắn</Btn> : null}
+      </div>
+      {info ? <div className="rounded-xl bg-teal-50 dark:bg-teal-500/10 text-teal-800 dark:text-teal-200 text-sm p-3">{info}</div> : null}
+      {skipped.length ? <p className="text-xs text-amber-700 dark:text-amber-300">File chưa khớp: {skipped.join(', ')}</p> : null}
+      <p className="text-xs text-slate-500 dark:text-slate-400">
+        Audio đang gắn: {attachedCount}/{groups.length} nhóm câu Listening{full ? ` · audio tổng: ${full.name}` : ''}. Tên file nên chứa số câu (001.mp3, Test1_01.mp3, Q032.mp3, 032-034.mp3). “Tự cắt” dùng file Listening đầy đủ của đúng Test này (MP3 CBR, đề ETS có khoảng lặng chuẩn), phân tích ngay trên máy bạn và cần vài chục giây. Audio dạng .rar/.zip cần giải nén trước, rồi chọn cả thư mục của một Test. File chỉ giữ trong phiên này, tải lại trang cần gắn lại. Nhóm chưa có file vẫn dùng giọng đọc máy.
+      </p>
+      <details className="rounded-xl bg-slate-50 dark:bg-slate-900/60 p-3 text-sm">
+        <summary className="cursor-pointer font-semibold">Gắn thủ công từng nhóm câu ({groups.length} nhóm)</summary>
+        <div className="mt-2 space-y-1.5 max-h-72 overflow-y-auto">
+          {groups.length === 0 ? <p className="text-slate-500">Bộ đề này chưa có câu Listening.</p> : null}
+          {groups.map((g) => {
+            const nm = g.qs.map((q) => q.num).filter(Boolean);
+            const att = nm.map((n) => store[n]).find(Boolean);
+            return (
+              <div key={g.key} className="flex items-center gap-2 flex-wrap">
+                <span className="text-xs font-semibold tabular-nums w-40 shrink-0">Part {g.part} · câu {nm.length ? (nm.length > 1 ? `${nm[0]}–${nm[nm.length - 1]}` : nm[0]) : '?'}</span>
+                <span className="text-xs text-slate-500 flex-1 min-w-0 truncate">{att ? att.name : g.audio ? 'Link MP3 trong đề' : 'Giọng đọc máy'}</span>
+                <label className="cursor-pointer rounded-lg px-2.5 py-1 text-xs font-semibold bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600">
+                  Chọn MP3
+                  <input type="file" accept="audio/*,.mp3,.wav,.m4a" className="sr-only" onChange={(e) => onGroup(g, e)} />
+                </label>
+                {att ? <button type="button" onClick={() => removeGroup(g)} className="text-xs font-semibold text-rose-600 dark:text-rose-400">Gỡ</button> : null}
+              </div>
+            );
+          })}
+        </div>
+      </details>
     </div>
   );
 };
@@ -4693,6 +5316,8 @@ const ExamHub = ({ app }) => {
   const [run, setRun] = useState(null);
   const [err, setErr] = useState('');
   const [pdfOpen, setPdfOpen] = useState(false);
+  const [target, setTarget] = useState({ mode: 'new', id: '' });
+  const [, bumpAudio] = useState(0);
   const set = sets.find((s) => s.id === setId) || sets[0];
   const counts = [1, 2, 3, 4, 5, 6, 7].map((p) => set.qs.filter((q) => q.part === p).length);
 
@@ -4703,11 +5328,18 @@ const ExamHub = ({ app }) => {
     setErr('');
     try {
       const text = await f.text();
-      const { sets: ns, bad } = csvToSets(text);
-      app.addExamSets(ns);
-      setSetId(ns[0].id);
+      const merge = target.mode === 'merge' && target.id;
+      const { sets: ns, bad } = csvToSets(text, merge ? 'merge' : undefined);
       const n = ns.reduce((a, s) => a + s.qs.length, 0);
-      app.notify(`Đã nhập ${ns.length} bộ đề (${n} câu)${bad ? `, bỏ qua ${bad} dòng lỗi` : ''}.`);
+      if (merge) {
+        const id = app.saveExamQs(target.id, '', ns.reduce((acc, s) => acc.concat(s.qs), []));
+        setSetId(id);
+        app.notify(`Đã gộp ${n} câu vào bộ đề đã chọn${bad ? `, bỏ qua ${bad} dòng lỗi` : ''}.`);
+      } else {
+        app.addExamSets(ns);
+        setSetId(ns[0].id);
+        app.notify(`Đã nhập ${ns.length} bộ đề (${n} câu)${bad ? `, bỏ qua ${bad} dòng lỗi` : ''}.`);
+      }
     } catch (e2) {
       setErr(e2 && e2.message ? e2.message : 'Không đọc được file CSV.');
     }
@@ -4739,6 +5371,7 @@ const ExamHub = ({ app }) => {
           </div>
           {!set.builtin ? <Btn variant="outline" icon="trash" onClick={() => app.askConfirm(`Xóa bộ đề “${set.name}”?`, () => { app.deleteExamSet(set.id); setSetId('sample'); })}>Xóa bộ đề</Btn> : null}
         </div>
+        <SaveTarget app={app} target={target} setTarget={setTarget} />
         <div className="flex gap-2 flex-wrap">
           <label className={`inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold cursor-pointer transition ${VARIANTS.primary}`}>
             <Icon n="upload" size={18} /> Import đề từ CSV
@@ -4747,12 +5380,16 @@ const ExamHub = ({ app }) => {
           <Btn variant="soft" icon="download" onClick={downloadSampleCsv}>Tải file CSV mẫu</Btn>
           <Btn variant="soft" icon="file" onClick={() => setPdfOpen((v) => !v)}>{pdfOpen ? 'Đóng import PDF' : 'Import đề từ PDF'}</Btn>
         </div>
-        {pdfOpen ? <PdfImport app={app} onDone={(id) => { setSetId(id); setPdfOpen(false); }} /> : null}
+        <AudioAttach app={app} set={set} onChange={() => bumpAudio((v) => v + 1)} />
+        {pdfOpen ? <PdfImport app={app} target={target} onDone={(id) => { setSetId(id); setPdfOpen(false); }} /> : null}
         {err ? <div className="rounded-xl bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-300 text-sm p-3">{err}</div> : null}
         <details className="rounded-xl bg-slate-50 dark:bg-slate-900/60 p-3 text-sm">
           <summary className="cursor-pointer font-semibold">Định dạng file CSV (UTF-8)</summary>
           <p className="mt-2 text-slate-600 dark:text-slate-300">Các cột: <code className="text-xs">{EXAM_COLS.join(', ')}</code>. Mỗi dòng là một câu hỏi; các câu cùng <b>group_id</b> dùng chung audio và đoạn văn (chỉ cần điền ở dòng đầu). Dùng dấu ngoặc kép cho ô có dấu phẩy hoặc xuống dòng. Part 1–2 để trống option nếu muốn ẩn nội dung đáp án như đề thật.</p>
         </details>
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          Listening (câu 1–100): {set.qs.filter((q) => q.num >= 1 && q.num <= 100).length || set.qs.filter((q) => q.part <= 4).length} câu · Reading (câu 101–200): {set.qs.filter((q) => q.num >= 101 && q.num <= 200).length || set.qs.filter((q) => q.part >= 5).length} câu
+        </p>
         <div className="flex gap-1.5 flex-wrap text-xs">
           {counts.map((c, i) => <span key={i} className={`rounded-full px-2.5 py-1 font-semibold ${c ? 'bg-teal-50 text-teal-800 dark:bg-teal-500/15 dark:text-teal-200' : 'bg-slate-100 text-slate-400 dark:bg-slate-700'}`}>Part {i + 1}: {c}</span>)}
         </div>
@@ -6064,6 +6701,24 @@ function App() {
   const addExamSets = useCallback((sets) => {
     setData((d) => ({ ...d, examSets: [...sets, ...(d.examSets || [])].slice(0, 15) }));
   }, []);
+  const saveExamQs = useCallback((targetId, name, qs) => {
+    const id = targetId || uid();
+    const byNum = (a, b) => (a.num || 9999) - (b.num || 9999);
+    setData((d) => {
+      const list = d.examSets || [];
+      const cur = list.find((x) => x.id === id);
+      if (!cur) return { ...d, examSets: [{ id, name: name || 'Đề từ PDF', createdAt: Date.now(), qs: [...qs].sort(byNum) }, ...list].slice(0, 15) };
+      const map = new Map();
+      const extra = [];
+      [...cur.qs, ...qs].forEach((q) => {
+        if (q.num) map.set(q.num, q);
+        else extra.push(q);
+      });
+      const merged = [...Array.from(map.values()).sort(byNum), ...extra];
+      return { ...d, examSets: list.map((x) => (x.id === id ? { ...x, qs: merged } : x)) };
+    });
+    return id;
+  }, []);
   const deleteExamSet = useCallback((id) => {
     setData((d) => ({ ...d, examSets: (d.examSets || []).filter((x) => x.id !== id) }));
   }, []);
@@ -6129,6 +6784,7 @@ function App() {
     deletePassage,
     openAddWord,
     addExamSets,
+    saveExamQs,
     deleteExamSet,
     rateWord,
     finishGame,
