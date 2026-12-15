@@ -4898,6 +4898,7 @@ const ApplyKey = ({ app, set }) => {
   const [test, setTest] = useState('auto');
   const [busy, setBusy] = useState('');
   const [msg, setMsg] = useState('');
+  const [provider, setProvider] = useState(app.sampleInfo.ok ? 'claude' : 'gemini');
   const info = useMemo(() => parseAnswerKeyByTest(txt, test, 'auto', set.name), [txt, test, set.name]);
   const nums = set.qs.map((q) => q.num).filter(Boolean);
   const matched = nums.filter((n) => info.map[n]);
@@ -4907,9 +4908,10 @@ const ApplyKey = ({ app, set }) => {
     if (!f) return;
     setBusy('Đang đọc PDF…');
     try {
-      const t = await pdfToText(f);
-      if (!t.replace(/--- Trang \d+ ---/g, '').trim()) throw new Error('PDF không có chữ (có thể là ảnh scan).');
-      setTxt(t);
+      const doc = await loadPdfDoc(f);
+      const r = await extractPdfPages(app, provider, doc, 1, Math.min(doc.numPages, 40), 'key', (pg, tot, ocr) => setBusy(`${ocr ? 'AI đang đọc ảnh trang' : 'Đang đọc trang'} ${pg}/${tot}…`));
+      if (!hasPdfText(r.text)) throw new Error('Không đọc được chữ trong PDF này.');
+      setTxt(r.text);
     } catch (err) {
       setMsg(err && err.message ? err.message : 'Không đọc được PDF.');
     }
@@ -4932,6 +4934,7 @@ const ApplyKey = ({ app, set }) => {
       <KeyTestSelect id="apply-key-test" value={test} onChange={setTest} />
       <textarea id="apply-key-text" className={`${INPUT} font-mono text-xs min-h-24`} value={txt} onChange={(e) => setTxt(e.target.value)} placeholder="실전 TEST 1   1 (D) 2 (A) 3 (B) …   101 (C) …" />
       <KeyStatus info={info} expected={nums.length ? nums : undefined} />
+      <AiSource app={app} provider={provider} setProvider={setProvider} keyId="apply-gemini-key" />
       <p className="text-xs text-slate-500">Khớp {matched.length}/{nums.length} câu của bộ đề.</p>
       <div className="flex gap-2 flex-wrap">
         <label className={`inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold cursor-pointer transition ${VARIANTS.soft}`}>
@@ -4944,6 +4947,87 @@ const ApplyKey = ({ app, set }) => {
     </div>
   );
 };
+
+/* ---- Trang PDF không có lớp chữ (ảnh scan): vẽ trang ra ảnh rồi nhờ AI đọc (OCR) ---- */
+const pdfPageImage = async (doc, p) => {
+  const page = await doc.getPage(p);
+  const v1 = page.getViewport({ scale: 1 });
+  const scale = Math.min(2.2, 2000 / Math.max(v1.width, v1.height));
+  const vp = page.getViewport({ scale });
+  const c = document.createElement('canvas');
+  c.width = Math.ceil(vp.width);
+  c.height = Math.ceil(vp.height);
+  await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+  const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.85));
+  return { mime: 'image/jpeg', base64: c.toDataURL('image/jpeg', 0.85).split(',')[1], blob };
+};
+
+const PDF_OCR_PROMPTS = {
+  key: 'Đây là một trang bảng đáp án của sách luyện thi TOEIC (có thể có chữ Hàn). Hãy chép lại thành văn bản thuần: mỗi mốc Test (ví dụ "실전 TEST 1", "기출 TEST 10") đứng một dòng riêng, theo sau là các cặp "số câu (chữ cái đáp án)" như "1 (D) 2 (A) 3 (B)" đúng thứ tự trong bảng, không bỏ sót câu nào. Nếu có lời thoại tiếng Anh thì chép nguyên văn. Chỉ trả về văn bản, không giải thích.',
+  text: 'Chép lại nguyên văn toàn bộ chữ trong ảnh trang đề thi TOEIC này theo đúng thứ tự đọc, giữ xuống dòng, giữ số câu và các lựa chọn (A) (B) (C) (D). Chỉ trả về văn bản, không giải thích, không thêm bình luận.',
+};
+
+const aiVision = async (app, provider, prompt, img) => {
+  if (provider === 'claude') {
+    const s = app.sampleRef.current;
+    if (!s) throw new Error('Claude chưa sẵn sàng trong trang này. Hãy chọn Gemini để đọc trang ảnh.');
+    const res = await s(prompt, { images: [img.blob], modelTier: 'default', cache: false });
+    return res.text;
+  }
+  const key = (app.data.settings.geminiKey || '').trim();
+  if (!key) throw new Error('Trang này là ảnh scan nên cần AI đọc. Hãy nhập Gemini API Key ở ô “Nguồn AI” bên dưới (hoặc chọn Claude).');
+  let res;
+  try {
+    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${encodeURIComponent(key)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: img.mime, data: img.base64 } }] }], generationConfig: { temperature: 0.1 } }),
+    });
+  } catch (e) {
+    throw new Error('Không kết nối được tới Gemini. Hãy kiểm tra mạng và API Key.');
+  }
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((json.error && json.error.message) || `Gemini trả về lỗi ${res.status}.`);
+  const parts = (((json.candidates || [])[0] || {}).content || {}).parts || [];
+  return parts.map((p) => p.text || '').join('');
+};
+
+/* provider = null: không OCR. Trả về { text, ocrN } */
+const extractPdfPages = async (app, provider, doc, from, to, kind, onProgress) => {
+  const nums = [];
+  const raw = {};
+  for (let p = from; p <= to; p++) {
+    if (onProgress) onProgress(p, to);
+    raw[p] = await pageToText(doc, p);
+    nums.push(p);
+  }
+  /* Dòng lặp lại ở nhiều trang (hình mờ, đầu trang/chân trang) không phải nội dung: bỏ đi */
+  const norm = (l) => l.replace(/\s+/g, '').toLowerCase();
+  const freq = {};
+  nums.forEach((p) => {
+    const seen = new Set(raw[p].split('\n').map(norm).filter(Boolean));
+    seen.forEach((k) => {
+      freq[k] = (freq[k] || 0) + 1;
+    });
+  });
+  const minRep = Math.max(3, Math.ceil(nums.length * 0.4));
+  const boiler = new Set(Object.keys(freq).filter((k) => nums.length >= 5 && freq[k] >= minRep));
+  const clean = (t) => t.split('\n').filter((l) => !boiler.has(norm(l))).join('\n').trim();
+  let out = '';
+  let ocrN = 0;
+  for (const p of nums) {
+    let t = clean(raw[p]);
+    if (t.replace(/\s/g, '').length < 25 && provider) {
+      if (onProgress) onProgress(p, to, true);
+      t = await aiVision(app, provider, PDF_OCR_PROMPTS[kind] || PDF_OCR_PROMPTS.text, await pdfPageImage(doc, p));
+      ocrN += 1;
+    }
+    out += `\n--- Trang ${p} ---\n${t}`;
+  }
+  return { text: out.trim(), ocrN };
+};
+
+const hasPdfText = (t) => t.replace(/--- Trang \d+ ---/g, '').replace(/\s/g, '').length > 30;
 
 const SaveTarget = ({ app, target, setTarget }) => {
   const mine = (app.data.examSets || []).filter((x) => !x.builtin);
@@ -4995,7 +5079,8 @@ const PdfImport = ({ app, target, onDone }) => {
   const [provider, setProvider] = useState(app.sampleInfo.ok ? 'claude' : 'gemini');
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
-  const emptyMsg = 'Không có chữ trong khoảng trang này. PDF có thể là ảnh scan, hãy dùng bản PDF bôi đen được chữ.';
+  const [ocrOn, setOcrOn] = useState(true);
+  const emptyMsg = 'Không đọc được chữ trong các trang này. Hãy bật “Đọc trang ảnh bằng AI (OCR)” bên dưới rồi bấm trích xuất lại.';
   const clampRange = (a, b) => {
     const total = pdf ? pdf.total : 0;
     const x = parseInt(a, 10);
@@ -5032,14 +5117,15 @@ const PdfImport = ({ app, target, onDone }) => {
     }
     setBusy('');
   };
-  const extractInto = async (a, b, setter) => {
+  const extractInto = async (a, b, setter, kindKey) => {
     setErr('');
     try {
       const [x, y] = clampRange(a, b);
       setBusy('Đang trích xuất…');
-      const t = await pdfRangeText(pdf.doc, x, y, (p, last) => setBusy(`Đang đọc trang ${p}/${last}…`));
-      if (!t.replace(/--- Trang \d+ ---/g, '').trim()) throw new Error(emptyMsg);
-      setter(t);
+      const r = await extractPdfPages(app, ocrOn ? provider : null, pdf.doc, x, y, kindKey, (pg, last, ocr) => setBusy(`${ocr ? 'AI đang đọc ảnh trang' : 'Đang đọc trang'} ${pg}/${last}…`));
+      if (!hasPdfText(r.text)) throw new Error(emptyMsg);
+      setter(r.text);
+      if (r.ocrN) app.notify(`Đã dùng AI đọc ${r.ocrN} trang ảnh. Hãy kiểm tra lại văn bản.`);
     } catch (e2) {
       setErr(e2 && e2.message ? e2.message : 'Không đọc được PDF.');
     }
@@ -5052,9 +5138,12 @@ const PdfImport = ({ app, target, onDone }) => {
     setErr('');
     setBusy('Đang đọc PDF đáp án…');
     try {
-      const t = await pdfToText(f);
-      if (!t.replace(/--- Trang \d+ ---/g, '').trim()) throw new Error(emptyMsg);
-      setKey(t);
+      const doc = await loadPdfDoc(f);
+      const last = Math.min(doc.numPages, 40);
+      const r = await extractPdfPages(app, ocrOn ? provider : null, doc, 1, last, 'key', (pg, tot, ocr) => setBusy(`${ocr ? 'AI đang đọc ảnh trang' : 'Đang đọc trang'} ${pg}/${tot}…`));
+      if (!hasPdfText(r.text)) throw new Error(emptyMsg);
+      setKey(r.text);
+      if (r.ocrN) app.notify(`Đã dùng AI đọc ${r.ocrN} trang ảnh. Hãy kiểm tra lại bảng đáp án.`);
     } catch (e2) {
       setErr(e2 && e2.message ? e2.message : 'Không đọc được PDF.');
     }
@@ -5121,8 +5210,8 @@ const PdfImport = ({ app, target, onDone }) => {
       </div>
       {pdf ? (
         <div className="space-y-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 p-3">
-          <RangeBox id="pdf-range" title="Trích xuất phần đề (khoảng 12–25 trang cho một Test)" total={pdf.total} from={from} to={to} setFrom={setFrom} setTo={setTo} busy={busy} onExtract={() => extractInto(from, to, setText)} />
-          <RangeBox id="pdf-key-range" title="Trích xuất phần Đáp án / Transcript (từ trang … đến trang …)" total={pdf.total} from={kFrom} to={kTo} setFrom={setKFrom} setTo={setKTo} busy={busy} onExtract={() => extractInto(kFrom, kTo, setKey)} />
+          <RangeBox id="pdf-range" title="Trích xuất phần đề (khoảng 12–25 trang cho một Test)" total={pdf.total} from={from} to={to} setFrom={setFrom} setTo={setTo} busy={busy} onExtract={() => extractInto(from, to, setText, 'text')} />
+          <RangeBox id="pdf-key-range" title="Trích xuất phần Đáp án / Transcript (từ trang … đến trang …)" total={pdf.total} from={kFrom} to={kTo} setFrom={setKFrom} setTo={setKTo} busy={busy} onExtract={() => extractInto(kFrom, kTo, setKey, 'key')} />
         </div>
       ) : null}
       <div className="grid sm:grid-cols-3 gap-3">
@@ -5149,6 +5238,9 @@ const PdfImport = ({ app, target, onDone }) => {
       </div>
       <KeyStatus info={keyInfo} />
       <AiSource app={app} provider={provider} setProvider={setProvider} keyId="pdf-gemini-key" />
+      <label className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
+        <input type="checkbox" checked={ocrOn} onChange={(e) => setOcrOn(e.target.checked)} /> Đọc trang ảnh bằng AI (OCR) khi PDF không có lớp chữ
+      </label>
       <div className="flex gap-2 flex-wrap items-center">
         <Btn onClick={run} disabled={!text.trim() || !!busy} icon="sparkles">{busy || (target.mode === 'merge' ? 'Chuyển và gộp vào bộ đề đã chọn' : 'Chuyển thành bộ đề')}</Btn>
         <span className="text-xs text-slate-500">{jobCount ? `${jobCount} lượt gọi AI` : ''}</span>
@@ -5334,6 +5426,81 @@ const autoCutExamAudio = async (file, setId, validNums, onProgress) => {
     made += 1;
   }
   return { made, warn, cuts };
+};
+
+/* ---- Gắn audio hàng loạt: mỗi file "Test 01.mp3" … tự khớp với bộ đề có "Test 1" trong tên ---- */
+const testNoOf = (name) => {
+  const m = String(name || '').match(/test[\s_\-]*0*(\d{1,2})(?!\d)/i);
+  return m ? parseInt(m[1], 10) : null;
+};
+
+const BulkAudio = ({ app, onChange }) => {
+  const [cut, setCut] = useState(true);
+  const [busy, setBusy] = useState('');
+  const [lines, setLines] = useState([]);
+  const onFiles = async (e) => {
+    const files = Array.from(e.target.files || []).filter((f) => /^audio\//.test(f.type) || AUDIO_NAME_RE.test(f.name));
+    e.target.value = '';
+    if (!files.length) return;
+    const sets = allExamSets(app).filter((s) => !s.builtin);
+    const out = [];
+    files.sort((a, b) => (testNoOf(a.name) || 99) - (testNoOf(b.name) || 99));
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      const n = testNoOf(f.name);
+      if (!n) {
+        out.push({ ok: false, text: `${f.name}: không thấy số Test trong tên file (ví dụ “Test 01.mp3”).` });
+        continue;
+      }
+      const cands = sets.filter((s) => testNoOf(s.name) === n);
+      const set = cands.find((s) => s.qs.some((q) => q.part <= 4)) || cands[0];
+      if (!set) {
+        out.push({ ok: false, text: `${f.name}: chưa có bộ đề nào có “Test ${n}” trong tên. Hãy nạp đề hoặc đổi tên bộ đề cho đúng.` });
+        continue;
+      }
+      const nums = new Set(set.qs.filter((q) => q.part <= 4).map((q) => q.num).filter(Boolean));
+      try {
+        if (cut) {
+          if (!nums.size) throw new Error('bộ đề chưa có câu Listening');
+          const r = await autoCutExamAudio(f, set.id, nums, (x) => setBusy(`${f.name}: đang phân tích ${Math.round(x * 100)}% (${i + 1}/${files.length})`));
+          out.push({ ok: true, text: `${f.name} → ${set.name}: đã tự cắt và gắn ${r.made} đoạn.${r.warn.length ? ` Lưu ý: ${r.warn.join('; ')}.` : ''}` });
+        } else {
+          if (EXAM_AUDIO.full[set.id]) {
+            try {
+              URL.revokeObjectURL(EXAM_AUDIO.full[set.id].url);
+            } catch (e2) {}
+          }
+          EXAM_AUDIO.full[set.id] = { url: URL.createObjectURL(f), name: f.name };
+          EXAM_AUDIO.ver += 1;
+          out.push({ ok: true, text: `${f.name} → ${set.name}: đã gắn làm audio tổng.` });
+        }
+      } catch (e2) {
+        out.push({ ok: false, text: `${f.name} → ${set.name}: ${e2 && e2.message ? e2.message : 'lỗi'}` });
+      }
+      setLines([...out]);
+    }
+    setBusy('');
+    setLines(out);
+    onChange();
+    app.notify(`Đã xử lý ${files.length} file audio, gắn thành công ${out.filter((x) => x.ok).length}.`);
+  };
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-slate-600 dark:text-slate-300">Nếu đã nạp từng Test thành từng bộ đề riêng (tên có “Test 1”, “Test 2”…), hãy chọn cùng lúc tất cả file audio của các Test (ví dụ Test 01.mp3 … Test 10.mp3). App tự gắn đúng file cho đúng Test theo số trong tên.</p>
+      <label className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
+        <input type="checkbox" checked={cut} onChange={(e) => setCut(e.target.checked)} /> Tự cắt thành từng câu / nhóm câu (bỏ chọn để gắn làm audio tổng 45 phút)
+      </label>
+      <label className={`inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold cursor-pointer transition ${VARIANTS.primary} ${busy ? 'opacity-60 pointer-events-none' : ''}`}>
+        <Icon n="volume" size={18} /> {busy || 'Chọn nhiều file audio của các Test'}
+        <input id="exam-audio-bulk" type="file" accept="audio/*,.mp3,.wav,.m4a" multiple className="sr-only" onChange={onFiles} />
+      </label>
+      {lines.length ? (
+        <ul className="space-y-1 text-sm">
+          {lines.map((l, i) => <li key={i} className={l.ok ? 'text-emerald-700 dark:text-emerald-300' : 'text-rose-600 dark:text-rose-400'}>{l.ok ? '✓' : '✗'} {l.text}</li>)}
+        </ul>
+      ) : null}
+    </div>
+  );
 };
 
 const AudioAttach = ({ app, set, onChange }) => {
@@ -5661,7 +5828,12 @@ const ExamHub = ({ app }) => {
           </section>
 
           <section className={`${CARD} p-5 sm:p-6 space-y-4`}>
-            <h3 className="font-bold">Audio (gắn file / tự cắt / kiểm tra từng nhóm)</h3>
+            <h3 className="font-bold">Gắn audio hàng loạt cho nhiều Test</h3>
+            <BulkAudio app={app} onChange={() => bumpAudio((v) => v + 1)} />
+          </section>
+
+          <section className={`${CARD} p-5 sm:p-6 space-y-4`}>
+            <h3 className="font-bold">Audio của bộ đề đang chọn (gắn file / tự cắt / kiểm tra từng nhóm)</h3>
             <AudioAttach app={app} set={set} onChange={() => bumpAudio((v) => v + 1)} />
           </section>
 
