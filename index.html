@@ -396,6 +396,8 @@ const ICONS = {
   swap: '<path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/>',
   folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
   type: '<polyline points="4 7 4 4 20 4 20 7"/><line x1="9" x2="15" y1="20" y2="20"/><line x1="12" x2="12" y1="4" y2="20"/>',
+  chevronDown: '<path d="m6 9 6 6 6-6"/>',
+  chevronUp: '<path d="m18 15-6-6-6 6"/>',
   file: '<path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5Z"/><polyline points="14 2 14 8 20 8"/>',
   flag: '<path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" x2="4" y1="22" y2="15"/>',
 };
@@ -1490,7 +1492,7 @@ const Review = ({ app, go }) => {
             <LiveHint live={live} />
             {!flipped ? (
               <div className="flex gap-2 justify-center flex-wrap">
-                <button type="submit" className={`inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold ${VARIANTS.primary}`}>
+                <button type="submit" className={`inline-flex items-center justify-center gap-2 rounded-2xl px-8 py-3.5 text-base font-bold shadow-md active:scale-[.98] transition ${VARIANTS.primary}`}>
                   <Icon n="check" size={18} /> Kiểm tra
                 </button>
                 <Btn variant="soft" icon="grid" onClick={() => setShowMc(true)}>Hiện 4 đáp án</Btn>
@@ -1566,12 +1568,12 @@ const Review = ({ app, go }) => {
               </div>
             ) : null}
             <p className="text-center text-sm text-slate-500 dark:text-slate-400 mb-2">Bạn nhớ từ này đến mức nào? (phím 1, 2, 3, 4)</p>
-            <div className="grid grid-cols-4 gap-2">
+            <div className="grid grid-cols-4 gap-2.5">
               {GRADES.map((g, gi) => {
                 const sub = g.id === 'forgot' ? 'Ôn ngay' : `${applyRating(w, g.id, app.today).interval} ngày`;
                 return (
-                  <button key={g.id} type="button" onClick={() => rate(g.id)} className={`rounded-xl py-3 font-bold transition active:scale-[.97] ${g.cls}`}>
-                    <span className="block text-base">{g.label} <span className="text-[11px] font-bold opacity-80">[{gi + 1}]</span></span>
+                  <button key={g.id} type="button" onClick={() => rate(g.id)} className={`rounded-2xl py-4 sm:py-5 font-bold shadow-sm transition active:scale-[.97] ${g.cls}`}>
+                    <span className="block text-lg">{g.label} <span className="text-[11px] font-bold opacity-80">[{gi + 1}]</span></span>
                     <span className="block text-[11px] font-medium opacity-90">{sub}</span>
                   </button>
                 );
@@ -1781,10 +1783,10 @@ const AfterAnswer = ({ w, app, right, onGrade, auto = true }) => {
         </div>
       ) : null}
       <p className="text-center text-sm text-slate-500 dark:text-slate-400">Bạn nhớ từ này đến mức nào? (phím 1, 2, 3, 4)</p>
-      <div className="grid grid-cols-4 gap-2">
+      <div className="grid grid-cols-4 gap-2.5">
         {GRADES.map((g, gi) => (
-          <button key={g.id} type="button" onClick={() => grade(g.id)} className={`rounded-xl py-3 font-bold transition active:scale-[.97] ${g.cls}`}>
-            <span className="block text-base">{g.label} <span className="text-[11px] font-bold opacity-80">[{gi + 1}]</span></span>
+          <button key={g.id} type="button" onClick={() => grade(g.id)} className={`rounded-2xl py-4 sm:py-5 font-bold shadow-sm transition active:scale-[.97] ${g.cls}`}>
+            <span className="block text-lg">{g.label} <span className="text-[11px] font-bold opacity-80">[{gi + 1}]</span></span>
             <span className="block text-[11px] font-medium opacity-90">{g.id === 'forgot' || g.id === 'hard' ? 'Lặp lại sau 2 câu' : 'Đẩy lịch ôn xa'}</span>
           </button>
         ))}
@@ -1834,7 +1836,7 @@ const TypingCard = ({ w, app, pos, total, onGrade, onResult }) => {
       <div className="flex items-center justify-between mb-3 text-sm text-slate-500 dark:text-slate-400">
         <span className="font-semibold tabular-nums">Câu {pos} / {total}</span>
       </div>
-      <div className={`${CARD} p-6 sm:p-8 text-center space-y-5`}>
+      <div className={`${CARD} p-6 sm:p-10 text-center space-y-6`}>
         <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">Gõ lại từ tiếng Anh có nghĩa</p>
         <h2 className="text-3xl sm:text-4xl font-extrabold">{w.meaning}</h2>
         <div className="flex items-center justify-center gap-3">
@@ -1865,7 +1867,7 @@ const TypingCard = ({ w, app, pos, total, onGrade, onResult }) => {
             <div className="flex gap-2 justify-center flex-wrap">
               <Btn variant="soft" icon="bulb" onClick={() => setHints((h) => Math.min(h + 1, target.length))} disabled={hints >= target.length}>Gợi ý chữ cái</Btn>
               <Btn variant="ghost" onClick={() => { setStatus('shown'); onResult(false); }}>Xem đáp án</Btn>
-              <button type="submit" className={`inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold ${VARIANTS.primary}`}>
+              <button type="submit" className={`inline-flex items-center justify-center gap-2 rounded-2xl px-8 py-3.5 text-base font-bold shadow-md active:scale-[.98] transition ${VARIANTS.primary}`}>
                 <Icon n="check" size={18} /> Kiểm tra
               </button>
             </div>
@@ -1911,7 +1913,7 @@ const ListeningCard = ({ w, app, pos, total, onGrade, onResult }) => {
       <div className="flex items-center justify-between mb-3 text-sm text-slate-500 dark:text-slate-400">
         <span className="font-semibold tabular-nums">Câu {pos} / {total}</span>
       </div>
-      <div className={`${CARD} p-6 sm:p-8 text-center space-y-5`}>
+      <div className={`${CARD} p-6 sm:p-10 text-center space-y-6`}>
         <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">Nghe và gõ lại từ tiếng Anh</p>
         <button type="button" aria-label="Nghe từ" onClick={() => app.speak(w.word)} className="mx-auto w-28 h-28 rounded-full bg-teal-600 hover:bg-teal-700 text-white flex items-center justify-center shadow-lg active:scale-95 transition">
           <Icon n="volume" size={52} />
@@ -1950,7 +1952,7 @@ const ListeningCard = ({ w, app, pos, total, onGrade, onResult }) => {
           ) : (
             <div className="flex gap-2 justify-center flex-wrap">
               <Btn variant="ghost" onClick={() => { setStatus('shown'); onResult(false); }}>Xem đáp án</Btn>
-              <button type="submit" className={`inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold ${VARIANTS.primary}`}>
+              <button type="submit" className={`inline-flex items-center justify-center gap-2 rounded-2xl px-8 py-3.5 text-base font-bold shadow-md active:scale-[.98] transition ${VARIANTS.primary}`}>
                 <Icon n="check" size={18} /> Kiểm tra
               </button>
             </div>
@@ -2020,7 +2022,7 @@ const TransCard = ({ q, app, pos, total, onGrade, onResult }) => {
       <div className="flex items-center justify-between mb-3 text-sm text-slate-500 dark:text-slate-400">
         <span className="font-semibold tabular-nums">Câu {pos} / {total}</span>
       </div>
-      <div className={`${CARD} p-6 sm:p-8 text-center space-y-5`}>
+      <div className={`${CARD} p-6 sm:p-10 text-center space-y-6`}>
         <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">{enVi ? 'Dịch từ Anh sang Việt' : 'Dịch từ Việt sang Anh'}</p>
         <div className="flex items-center justify-center gap-3">
           <h2 className="text-3xl sm:text-4xl font-extrabold break-words">{enVi ? q.w.word : q.w.meaning}</h2>
@@ -2073,7 +2075,7 @@ const TransCard = ({ q, app, pos, total, onGrade, onResult }) => {
             {!finished ? (
               <div className="flex gap-2 justify-center flex-wrap">
                 <Btn variant="ghost" onClick={() => { setStatus('shown'); onResult(false); }}>Xem đáp án</Btn>
-                <button type="submit" className={`inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold ${VARIANTS.primary}`}>
+                <button type="submit" className={`inline-flex items-center justify-center gap-2 rounded-2xl px-8 py-3.5 text-base font-bold shadow-md active:scale-[.98] transition ${VARIANTS.primary}`}>
                   <Icon n="check" size={18} /> Kiểm tra
                 </button>
               </div>
@@ -2251,7 +2253,7 @@ const SynRun = ({ pool, allWords, app, form }) => {
         <span className="font-semibold tabular-nums">{i + 1} / {qs.length}</span>
         <span className="font-semibold">Đúng: {ok}</span>
       </div>
-      <div className={`${CARD} p-6 sm:p-8 text-center space-y-5`}>
+      <div className={`${CARD} p-6 sm:p-10 text-center space-y-6`}>
         <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
           {form === 'mc' ? 'Chọn từ đồng nghĩa với' : `Gõ một từ đồng nghĩa với (có ${q.w.synonyms.length} từ)`}
         </p>
@@ -2308,7 +2310,7 @@ const SynRun = ({ pool, allWords, app, form }) => {
               {!finished ? (
                 <>
                   <Btn variant="ghost" onClick={() => setStatus('shown')}>Xem đáp án</Btn>
-                  <button type="submit" className={`inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold ${VARIANTS.primary}`}>
+                  <button type="submit" className={`inline-flex items-center justify-center gap-2 rounded-2xl px-8 py-3.5 text-base font-bold shadow-md active:scale-[.98] transition ${VARIANTS.primary}`}>
                     <Icon n="check" size={18} /> Kiểm tra
                   </button>
                 </>
@@ -3937,6 +3939,7 @@ const ExamRunner = ({ set, mode, part, instant, app, onExit, onRetry }) => {
   const [done, setDone] = useState(null);
   const [now, setNow] = useState(Date.now());
   const [autoNext, setAutoNext] = useState(true);
+  const [gridOpen, setGridOpen] = useState(false);
   const start = useRef(Date.now());
   const nextTimer = useRef(null);
   const g = groups[gi];
@@ -3998,6 +4001,7 @@ const ExamRunner = ({ set, mode, part, instant, app, onExit, onRetry }) => {
   const isListening = g.part <= 4;
   const items = flat.filter((it) => it.gi === gi);
   const answeredCount = Object.keys(answers).length;
+  const flagCount = Object.values(flags).filter(Boolean).length;
   const anyShown = instant && mode === 'part' && items.some((it) => answers[it.id] !== undefined);
   const hasLeft = !isListening && (g.text || g.image);
   const choose = (id, i) => setAnswers((a) => ({ ...a, [id]: i }));
@@ -4046,20 +4050,31 @@ const ExamRunner = ({ set, mode, part, instant, app, onExit, onRetry }) => {
         </div>
       ) : null}
 
-      <div className={`${CARD} p-4`}>
-        <div className="flex flex-wrap gap-1.5">
-          {flat.map((it) => {
-            const cur = it.gi === gi;
-            const cls = flags[it.id] ? 'bg-amber-400 text-white' : answers[it.id] !== undefined ? 'bg-teal-600 text-white' : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-200';
-            return (
-              <button key={it.id} type="button" onClick={() => setGi(it.gi)} aria-label={`Câu ${it.q.num || it.id + 1}`} className={`w-9 h-9 rounded-lg text-xs font-bold tabular-nums ${cls} ${cur ? 'ring-2 ring-offset-2 ring-teal-500 ring-offset-white dark:ring-offset-slate-800' : ''}`}>
-                {it.q.num || it.id + 1}
-              </button>
-            );
-          })}
+      <div className={`${CARD} px-4 py-3 flex items-center gap-3`}>
+        <div className="flex-1 min-w-0 flex items-center gap-x-4 gap-y-1 flex-wrap text-sm">
+          <span className="font-bold tabular-nums">Câu {items.length ? (items.length > 1 ? `${items[0].q.num || items[0].id + 1}–${items[items.length - 1].q.num || items[items.length - 1].id + 1}` : items[0].q.num || items[0].id + 1) : '?'}</span>
+          <span className="text-slate-500 dark:text-slate-400 tabular-nums">Đã làm {answeredCount}/{flat.length}</span>
+          <span className="text-amber-600 dark:text-amber-400 font-semibold tabular-nums">🚩 {flagCount}</span>
         </div>
-        <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">Xanh: đã làm · Vàng: cắm cờ xem lại · Xám: chưa làm</p>
+        <Btn variant="soft" icon="layers" onClick={() => setGridOpen(true)}>Bảng câu hỏi</Btn>
       </div>
+
+      {gridOpen ? (
+        <Modal title={`Bảng câu hỏi (${answeredCount}/${flat.length} đã làm)`} onClose={() => setGridOpen(false)} wide>
+          <div className="flex flex-wrap gap-2">
+            {flat.map((it) => {
+              const cur = it.gi === gi;
+              const cls = flags[it.id] ? 'bg-amber-400 text-white' : answers[it.id] !== undefined ? 'bg-teal-600 text-white' : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-200';
+              return (
+                <button key={it.id} type="button" onClick={() => { setGi(it.gi); setGridOpen(false); }} aria-label={`Câu ${it.q.num || it.id + 1}`} className={`w-11 h-11 rounded-xl text-sm font-bold tabular-nums ${cls} ${cur ? 'ring-2 ring-offset-2 ring-teal-500 ring-offset-white dark:ring-offset-slate-800' : ''}`}>
+                  {it.q.num || it.id + 1}
+                </button>
+              );
+            })}
+          </div>
+          <p className="mt-4 text-xs text-slate-500 dark:text-slate-400">Xanh: đã làm · Vàng: cắm cờ xem lại · Xám: chưa làm. Bấm một số để nhảy tới nhóm câu đó.</p>
+        </Modal>
+      ) : null}
 
       {isListening && mode !== 'part' && !fullAud ? (
         <label className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
@@ -4097,12 +4112,12 @@ const ExamRunner = ({ set, mode, part, instant, app, onExit, onRetry }) => {
         )}
       </div>
 
-      <div className="flex items-center justify-between gap-2">
-        <Btn variant="ghost" icon="chevronLeft" onClick={() => setGi((x) => Math.max(0, x - 1))} disabled={gi === 0}>Nhóm trước</Btn>
+      <div className="sticky bottom-0 z-10 -mx-4 sm:-mx-6 px-4 sm:px-6 py-3 flex items-center gap-3 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-t border-slate-200 dark:border-slate-800">
+        <Btn variant="ghost" icon="chevronLeft" className="flex-1 !py-3.5 !text-base" onClick={() => setGi((x) => Math.max(0, x - 1))} disabled={gi === 0}>Nhóm trước</Btn>
         {gi >= groups.length - 1 ? (
-          <Btn onClick={confirmSubmit} icon="check">Nộp bài</Btn>
+          <Btn onClick={confirmSubmit} icon="check" className="flex-1 !py-3.5 !text-base">Nộp bài</Btn>
         ) : (
-          <Btn onClick={() => setGi((x) => Math.min(groups.length - 1, x + 1))}>
+          <Btn className="flex-1 !py-3.5 !text-base" onClick={() => setGi((x) => Math.min(groups.length - 1, x + 1))}>
             Nhóm sau <Icon n="chevronRight" size={18} />
           </Btn>
         )}
@@ -4765,6 +4780,171 @@ const fixExamRows = (rows) => {
   return [...out, ...loose];
 };
 
+/* ---- Bảng đáp án ETS 1000: tách theo Test (실전 TEST 1–9, 기출 TEST 10) và bắt cặp "số câu (A/B/C/D)" ---- */
+const normalizeKeyText = (txt) =>
+  String(txt || '')
+    .replace(/\r/g, '')
+    .replace(/\|/g, ' ')
+    .replace(/[ 　]/g, ' ')
+    .replace(/(\d{1,3})[ \t]*\n+[ \t]*(?=[(（]\s*[A-Da-d]\s*[)）])/g, '$1 ')
+    .replace(/（/g, '(')
+    .replace(/）/g, ')')
+    .replace(/[ \t]+/g, ' ');
+
+const findTestMarkers = (txt) => {
+  const out = [];
+  const re = /(?:실전|기출)?\s*TEST\s*0*(\d{1,2})(?!\d)/gi;
+  let m;
+  while ((m = re.exec(txt))) {
+    const no = parseInt(m[1], 10);
+    if (no >= 1 && no <= 10) out.push({ no, idx: m.index, end: m.index + m[0].length });
+  }
+  return out;
+};
+
+const pairsFromKeyText = (txt) => {
+  const map = {};
+  const put = (n, l) => {
+    const num = parseInt(n, 10);
+    if (num >= 1 && num <= 200 && !map[num]) map[num] = l.toUpperCase();
+  };
+  let m;
+  const p1 = /(?:^|[^\d])(\d{1,3})\s*\(\s*([A-Da-d])\s*\)/g;
+  while ((m = p1.exec(txt))) put(m[1], m[2]);
+  if (Object.keys(map).length < 20) {
+    const p2 = /(?:^|[\s,;])(\d{1,3})\s*[.:\-–]\s*\(?([A-Da-d])\)?(?=\s*(?:$|[,;\n]|\d))/gm;
+    while ((m = p2.exec(txt))) put(m[1], m[2]);
+  }
+  if (Object.keys(map).length < 20) {
+    const old = parseAnswerKey(txt);
+    Object.keys(old).forEach((k) => put(k, old[k]));
+  }
+  return map;
+};
+
+/* testNo: 'auto' hoặc 1..10. nameHint: tên bộ đề (để suy ra Test khi chọn Tự động). range: 'lc' | 'rc' | 'auto' */
+const parseAnswerKeyByTest = (rawTxt, testNo, range = 'auto', nameHint = '') => {
+  const txt = normalizeKeyText(rawTxt);
+  const markers = findTestMarkers(txt);
+  const found = Array.from(new Set(markers.map((m) => m.no))).sort((a, b) => a - b);
+  let used = null;
+  let block = txt;
+  if (markers.length) {
+    let want = testNo === 'auto' || !testNo ? null : parseInt(testNo, 10);
+    if (want === null) {
+      const nm = String(nameHint).match(/test\s*0*(\d{1,2})/i);
+      const hinted = nm ? parseInt(nm[1], 10) : null;
+      want = hinted && found.includes(hinted) ? hinted : found[0];
+    }
+    if (found.includes(want)) {
+      used = want;
+      const parts = [];
+      markers.forEach((m, i) => {
+        if (m.no !== want) return;
+        const next = markers.slice(i + 1).find((x) => x.no !== want);
+        parts.push(txt.slice(m.end, next ? next.idx : txt.length));
+      });
+      block = parts.join('\n');
+    } else {
+      used = want;
+      block = '';
+    }
+  }
+  const all = pairsFromKeyText(block);
+  const lo = range === 'rc' ? 101 : 1;
+  const hi = range === 'lc' ? 100 : 200;
+  const map = {};
+  Object.keys(all).forEach((k) => {
+    const n = parseInt(k, 10);
+    if (n >= lo && n <= hi) map[n] = all[k];
+  });
+  const nums = Object.keys(map).map(Number);
+  let expected;
+  if (range === 'lc') expected = Array.from({ length: 100 }, (_, i) => i + 1);
+  else if (range === 'rc') expected = Array.from({ length: 100 }, (_, i) => i + 101);
+  else if (nums.length && nums.every((n) => n > 100)) expected = Array.from({ length: 100 }, (_, i) => i + 101);
+  else if (nums.length && nums.every((n) => n <= 100)) expected = Array.from({ length: 100 }, (_, i) => i + 1);
+  else expected = Array.from({ length: 200 }, (_, i) => i + 1);
+  return { map, found, used, block, expected };
+};
+
+const KeyStatus = ({ info, expected }) => {
+  const exp = expected || info.expected;
+  const have = exp.filter((n) => info.map[n]);
+  const miss = exp.filter((n) => !info.map[n]);
+  const who = info.used ? ` cho Test ${info.used}` : '';
+  const ok = exp.length > 0 && miss.length === 0;
+  const noBlock = info.found.length > 0 && info.used && !info.found.includes(info.used);
+  return (
+    <div className={`rounded-xl px-3 py-2 text-xs font-semibold ${ok ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-200' : 'bg-amber-50 text-amber-800 dark:bg-amber-500/10 dark:text-amber-200'}`}>
+      {noBlock ? `Không thấy mốc TEST ${info.used} trong văn bản (có: ${info.found.join(', ')}).` : `Đã nhận diện ${have.length}/${exp.length} đáp án${who}.`}
+      {info.found.length > 1 ? ` File có ${info.found.length} Test (${info.found.join(', ')}).` : ''}
+      {miss.length && have.length ? ` Thiếu câu: ${miss.length > 30 ? `${miss.slice(0, 30).join(', ')}… (+${miss.length - 30})` : miss.join(', ')}.` : ''}
+    </div>
+  );
+};
+
+const KeyTestSelect = ({ id, value, onChange }) => (
+  <Field label="Áp đáp án của Test số">
+    <select id={id} className={INPUT} value={value} onChange={(e) => onChange(e.target.value)}>
+      <option value="auto">Tự động</option>
+      {Array.from({ length: 10 }, (_, i) => <option key={i + 1} value={String(i + 1)}>Test {i + 1}</option>)}
+    </select>
+  </Field>
+);
+
+const ApplyKey = ({ app, set }) => {
+  const [txt, setTxt] = useState('');
+  const [test, setTest] = useState('auto');
+  const [busy, setBusy] = useState('');
+  const [msg, setMsg] = useState('');
+  const info = useMemo(() => parseAnswerKeyByTest(txt, test, 'auto', set.name), [txt, test, set.name]);
+  const nums = set.qs.map((q) => q.num).filter(Boolean);
+  const matched = nums.filter((n) => info.map[n]);
+  const onPdf = async (e) => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    setBusy('Đang đọc PDF…');
+    try {
+      const t = await pdfToText(f);
+      if (!t.replace(/--- Trang \d+ ---/g, '').trim()) throw new Error('PDF không có chữ (có thể là ảnh scan).');
+      setTxt(t);
+    } catch (err) {
+      setMsg(err && err.message ? err.message : 'Không đọc được PDF.');
+    }
+    setBusy('');
+  };
+  const apply = () => {
+    const qs = set.qs.filter((q) => q.num && info.map[q.num]).map((q) => ({ ...q, ans: 'ABCD'.indexOf(info.map[q.num]) }));
+    if (!qs.length) {
+      setMsg('Chưa có đáp án nào khớp với số câu của bộ đề này.');
+      return;
+    }
+    app.saveExamQs(set.id, set.name, qs);
+    setMsg(`Đã cập nhật đáp án cho ${qs.length} câu của bộ đề ${set.name}.`);
+    app.notify(`Đã áp đáp án cho ${qs.length} câu.`);
+  };
+  if (set.builtin) return <p className="text-sm text-slate-500">Bộ đề mẫu có sẵn không áp đáp án được. Hãy chọn bộ đề do bạn nạp.</p>;
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-slate-600 dark:text-slate-300">Dán bảng đáp án (hoặc chọn PDF đáp án) để sửa đáp án đúng cho bộ đề đang chọn. Dùng khi đề đã nạp nhưng đáp án sai hoặc thiếu.</p>
+      <KeyTestSelect id="apply-key-test" value={test} onChange={setTest} />
+      <textarea id="apply-key-text" className={`${INPUT} font-mono text-xs min-h-24`} value={txt} onChange={(e) => setTxt(e.target.value)} placeholder="실전 TEST 1   1 (D) 2 (A) 3 (B) …   101 (C) …" />
+      <KeyStatus info={info} expected={nums.length ? nums : undefined} />
+      <p className="text-xs text-slate-500">Khớp {matched.length}/{nums.length} câu của bộ đề.</p>
+      <div className="flex gap-2 flex-wrap">
+        <label className={`inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold cursor-pointer transition ${VARIANTS.soft}`}>
+          <Icon n="upload" size={18} /> {busy || 'Chọn PDF đáp án'}
+          <input id="apply-key-pdf" type="file" accept=".pdf,application/pdf" className="sr-only" onChange={onPdf} />
+        </label>
+        <Btn onClick={apply} disabled={!matched.length} icon="check">Áp đáp án vào bộ đề</Btn>
+      </div>
+      {msg ? <div className="rounded-xl bg-teal-50 dark:bg-teal-500/10 text-teal-800 dark:text-teal-200 text-sm p-3">{msg}</div> : null}
+    </div>
+  );
+};
+
 const SaveTarget = ({ app, target, setTarget }) => {
   const mine = (app.data.examSets || []).filter((x) => !x.builtin);
   const merge = target.mode === 'merge';
@@ -4811,6 +4991,7 @@ const PdfImport = ({ app, target, onDone }) => {
   const [to, setTo] = useState('1');
   const [kFrom, setKFrom] = useState('1');
   const [kTo, setKTo] = useState('1');
+  const [keyTest, setKeyTest] = useState('auto');
   const [provider, setProvider] = useState(app.sampleInfo.ok ? 'claude' : 'gemini');
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
@@ -4879,9 +5060,11 @@ const PdfImport = ({ app, target, onDone }) => {
     }
     setBusy('');
   };
+  const keyInfo = useMemo(() => parseAnswerKeyByTest(key, keyTest, kind === 'lc' || kind === 'rc' ? kind : 'auto', name), [key, keyTest, kind, name]);
+  const effKey = keyInfo.found.length ? keyInfo.block : key;
   const finish = (rows) => {
     const fixed = fixExamRows(rows);
-    const km = parseAnswerKey(key);
+    const km = keyInfo.map;
     const objs = fixed.map((o) => {
       const n = parseInt(o.question_num, 10);
       return { ...o, test_name: name.trim() || 'Đề từ PDF', part: o.part || partHint, answer: o.answer || km[n] || '' };
@@ -4897,14 +5080,14 @@ const PdfImport = ({ app, target, onDone }) => {
   const run = async () => {
     setErr('');
     const jobs = chunkText(text).map((c) => ({ c, mode: 'exam' }));
-    if (key.trim().length > 200 && kind !== 'rc') chunkText(key).forEach((c) => jobs.push({ c, mode: 'script' }));
+    if (effKey.trim().length > 200 && kind !== 'rc') chunkText(effKey).forEach((c) => jobs.push({ c, mode: 'script' }));
     const rows = [];
     let fail = 0;
     let lastErr = null;
     for (let i = 0; i < jobs.length; i++) {
       setBusy(`AI đang xử lý ${i + 1}/${jobs.length}…`);
       try {
-        const raw = await aiText(app, provider, buildPdfPrompt(jobs[i].c, partHint, key, kind, jobs[i].mode), 0.1);
+        const raw = await aiText(app, provider, buildPdfPrompt(jobs[i].c, partHint, effKey, kind, jobs[i].mode), 0.1);
         const arr = extractJson(raw);
         if (Array.isArray(arr)) rows.push(...arr);
         else fail++;
@@ -4922,7 +5105,7 @@ const PdfImport = ({ app, target, onDone }) => {
     }
     setBusy('');
   };
-  const jobCount = (text.trim() ? chunkText(text).length : 0) + (key.trim().length > 200 && kind !== 'rc' ? chunkText(key).length : 0);
+  const jobCount = (text.trim() ? chunkText(text).length : 0) + (effKey.trim().length > 200 && kind !== 'rc' ? chunkText(effKey).length : 0);
   const fileBtn = (id, label, onChange) => (
     <label className={`inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold cursor-pointer transition ${VARIANTS.soft}`}>
       <Icon n="upload" size={18} /> {label}
@@ -4960,14 +5143,18 @@ const PdfImport = ({ app, target, onDone }) => {
       </div>
       <Field label="Văn bản đề (có thể sửa lỗi trích xuất)"><textarea id="pdf-text" className={`${INPUT} font-mono text-xs min-h-32`} value={text} onChange={(e) => setText(e.target.value)} placeholder="Chọn PDF rồi trích xuất, hoặc dán văn bản đề vào đây…" /></Field>
       <Field label="Đáp án / Transcript (bảng 1. A  2. C … và lời thoại Part 1–4)"><textarea id="pdf-key-text" className={`${INPUT} font-mono text-xs min-h-24`} value={key} onChange={(e) => setKey(e.target.value)} placeholder="Trích xuất từ các trang cuối của PDF hoặc dán tay…" /></Field>
-      <div>{fileBtn('pdf-key', 'Hoặc chọn PDF đáp án khác', pickKeyPdf)}</div>
+      <div className="grid sm:grid-cols-2 gap-3 items-end">
+        <KeyTestSelect id="pdf-key-test" value={keyTest} onChange={setKeyTest} />
+        <div>{fileBtn('pdf-key', 'Hoặc chọn PDF đáp án khác', pickKeyPdf)}</div>
+      </div>
+      <KeyStatus info={keyInfo} />
       <AiSource app={app} provider={provider} setProvider={setProvider} keyId="pdf-gemini-key" />
       <div className="flex gap-2 flex-wrap items-center">
         <Btn onClick={run} disabled={!text.trim() || !!busy} icon="sparkles">{busy || (target.mode === 'merge' ? 'Chuyển và gộp vào bộ đề đã chọn' : 'Chuyển thành bộ đề')}</Btn>
         <span className="text-xs text-slate-500">{jobCount ? `${jobCount} lượt gọi AI` : ''}</span>
       </div>
       {err ? <div className="rounded-xl bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-300 text-sm p-3">{err}</div> : null}
-      <PasteFallback app={app} prompt={buildPdfPrompt(chunkText(text)[0] || '(dán văn bản đề vào đây)', partHint, key, kind, 'exam')} textId="pdf-paste" label="Không có API Key: dán JSON từng phần (phần đầu của đề)" onText={(t) => { const arr = extractJson(t); if (!Array.isArray(arr)) throw new Error('JSON phải là một mảng câu hỏi.'); finish(arr); }} />
+      <PasteFallback app={app} prompt={buildPdfPrompt(chunkText(text)[0] || '(dán văn bản đề vào đây)', partHint, effKey, kind, 'exam')} textId="pdf-paste" label="Không có API Key: dán JSON từng phần (phần đầu của đề)" onText={(t) => { const arr = extractJson(t); if (!Array.isArray(arr)) throw new Error('JSON phải là một mảng câu hỏi.'); finish(arr); }} />
     </div>
   );
 };
@@ -5318,6 +5505,7 @@ const ExamHub = ({ app }) => {
   const [pdfOpen, setPdfOpen] = useState(false);
   const [target, setTarget] = useState({ mode: 'new', id: '' });
   const [, bumpAudio] = useState(0);
+  const [view, setView] = useState('run');
   const set = sets.find((s) => s.id === setId) || sets[0];
   const counts = [1, 2, 3, 4, 5, 6, 7].map((p) => set.qs.filter((q) => q.part === p).length);
 
@@ -5355,69 +5543,134 @@ const ExamHub = ({ app }) => {
     );
   }
 
+  const listenGroups = buildGroups(set.qs).filter((g) => g.part <= 4);
+  const audioGroups = listenGroups.filter((g) => g.audio).length;
+  const fullAudioInfo = EXAM_AUDIO.full[set.id];
+  const lcN = set.qs.filter((q) => q.num >= 1 && q.num <= 100).length || set.qs.filter((q) => q.part <= 4).length;
+  const rcN = set.qs.filter((q) => q.num >= 101 && q.num <= 200).length || set.qs.filter((q) => q.part >= 5).length;
+
+  const setPicker = (
+    <div className="flex flex-col sm:flex-row gap-3 sm:items-end">
+      <div className="flex-1">
+        <Field label="Chọn bộ đề">
+          <select id="exam-set" className={`${INPUT} !py-3`} value={set.id} onChange={(e) => setSetId(e.target.value)}>
+            {sets.map((s) => <option key={s.id} value={s.id}>{`${s.name} (${s.qs.length} câu)`}</option>)}
+          </select>
+        </Field>
+      </div>
+      {view === 'manage' && !set.builtin ? <Btn variant="outline" icon="trash" onClick={() => app.askConfirm(`Xóa bộ đề “${set.name}”?`, () => { app.deleteExamSet(set.id); setSetId('sample'); })}>Xóa bộ đề</Btn> : null}
+    </div>
+  );
+
+  const stat = (label, value, sub, ok) => (
+    <div className={`rounded-2xl p-3 text-center ${ok ? 'bg-teal-50 dark:bg-teal-500/10' : 'bg-slate-100 dark:bg-slate-700/60'}`}>
+      <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">{label}</p>
+      <p className="text-xl font-extrabold tabular-nums">{value}</p>
+      <p className="text-[11px] text-slate-500 dark:text-slate-400">{sub}</p>
+    </div>
+  );
+
   return (
     <div className="space-y-5">
-      <PageTitle title="Luyện đề TOEIC" sub="Import bộ đề ETS từ CSV, luyện từng Part hoặc thi thử có tính giờ." />
+      <PageTitle title="Luyện đề TOEIC" sub="Làm đề ETS, thi thử có tính giờ hoặc nạp thêm đề của bạn." />
 
-      <section className={`${CARD} p-5 space-y-4`}>
-        <h3 className="font-bold">Bộ đề</h3>
-        <div className="flex flex-col sm:flex-row gap-3 sm:items-end">
-          <div className="flex-1">
-            <Field label="Chọn bộ đề">
-              <select id="exam-set" className={INPUT} value={set.id} onChange={(e) => setSetId(e.target.value)}>
-                {sets.map((s) => <option key={s.id} value={s.id}>{`${s.name} (${s.qs.length} câu)`}</option>)}
-              </select>
-            </Field>
-          </div>
-          {!set.builtin ? <Btn variant="outline" icon="trash" onClick={() => app.askConfirm(`Xóa bộ đề “${set.name}”?`, () => { app.deleteExamSet(set.id); setSetId('sample'); })}>Xóa bộ đề</Btn> : null}
-        </div>
-        <SaveTarget app={app} target={target} setTarget={setTarget} />
-        <div className="flex gap-2 flex-wrap">
-          <label className={`inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold cursor-pointer transition ${VARIANTS.primary}`}>
-            <Icon n="upload" size={18} /> Import đề từ CSV
-            <input id="exam-csv" type="file" accept=".csv,text/csv" className="sr-only" onChange={onFile} />
-          </label>
-          <Btn variant="soft" icon="download" onClick={downloadSampleCsv}>Tải file CSV mẫu</Btn>
-          <Btn variant="soft" icon="file" onClick={() => setPdfOpen((v) => !v)}>{pdfOpen ? 'Đóng import PDF' : 'Import đề từ PDF'}</Btn>
-        </div>
-        <AudioAttach app={app} set={set} onChange={() => bumpAudio((v) => v + 1)} />
-        {pdfOpen ? <PdfImport app={app} target={target} onDone={(id) => { setSetId(id); setPdfOpen(false); }} /> : null}
-        {err ? <div className="rounded-xl bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-300 text-sm p-3">{err}</div> : null}
-        <details className="rounded-xl bg-slate-50 dark:bg-slate-900/60 p-3 text-sm">
-          <summary className="cursor-pointer font-semibold">Định dạng file CSV (UTF-8)</summary>
-          <p className="mt-2 text-slate-600 dark:text-slate-300">Các cột: <code className="text-xs">{EXAM_COLS.join(', ')}</code>. Mỗi dòng là một câu hỏi; các câu cùng <b>group_id</b> dùng chung audio và đoạn văn (chỉ cần điền ở dòng đầu). Dùng dấu ngoặc kép cho ô có dấu phẩy hoặc xuống dòng. Part 1–2 để trống option nếu muốn ẩn nội dung đáp án như đề thật.</p>
-        </details>
-        <p className="text-xs text-slate-500 dark:text-slate-400">
-          Listening (câu 1–100): {set.qs.filter((q) => q.num >= 1 && q.num <= 100).length || set.qs.filter((q) => q.part <= 4).length} câu · Reading (câu 101–200): {set.qs.filter((q) => q.num >= 101 && q.num <= 200).length || set.qs.filter((q) => q.part >= 5).length} câu
-        </p>
-        <div className="flex gap-1.5 flex-wrap text-xs">
-          {counts.map((c, i) => <span key={i} className={`rounded-full px-2.5 py-1 font-semibold ${c ? 'bg-teal-50 text-teal-800 dark:bg-teal-500/15 dark:text-teal-200' : 'bg-slate-100 text-slate-400 dark:bg-slate-700'}`}>Part {i + 1}: {c}</span>)}
-        </div>
-      </section>
+      <div className="grid grid-cols-2 gap-1.5 p-1.5 rounded-2xl bg-slate-200/70 dark:bg-slate-800">
+        {[
+          { id: 'run', short: 'Làm bài & Thi thử', long: 'Làm bài & Thi thử', icon: 'zap' },
+          { id: 'manage', short: 'Quản lý & Nạp đề', long: 'Quản lý & Nạp đề (PDF / CSV / Audio)', icon: 'upload' },
+        ].map((t) => (
+          <button key={t.id} type="button" onClick={() => setView(t.id)} className={`inline-flex items-center justify-center gap-2 rounded-xl px-3 py-3.5 text-sm font-bold transition ${view === t.id ? 'bg-white dark:bg-slate-700 shadow text-teal-700 dark:text-teal-200' : 'text-slate-600 dark:text-slate-400'}`}>
+            <Icon n={t.icon} size={18} />
+            <span className="sm:hidden">{t.short}</span>
+            <span className="hidden sm:inline">{t.long}</span>
+          </button>
+        ))}
+      </div>
 
-      <section className={`${CARD} p-5 space-y-4`}>
-        <h3 className="font-bold">Chế độ luyện / thi</h3>
-        <div className="grid sm:grid-cols-2 gap-2">
-          {Object.keys(EXAM_MODES).map((m) => (
-            <button key={m} type="button" onClick={() => setMode(m)} className={`text-left rounded-xl border-2 p-3 transition ${mode === m ? 'border-teal-500 bg-teal-50 dark:bg-teal-500/10' : 'border-slate-200 dark:border-slate-700'}`}>
-              <p className="font-bold text-sm">{EXAM_MODES[m].label}</p>
-              <p className="text-xs text-slate-500 dark:text-slate-400">{EXAM_MODES[m].min ? `Đồng hồ đếm ngược ${EXAM_MODES[m].min} phút` : 'Không giới hạn thời gian'} · {modeCount(m)} câu trong bộ này</p>
-            </button>
-          ))}
-        </div>
-        {mode === 'part' ? (
-          <div className="space-y-2">
-            <div className="flex gap-2 flex-wrap">
-              {[1, 2, 3, 4, 5, 6, 7].map((p) => <Chip key={p} active={part === p} onClick={() => setPart(p)}>Part {p}</Chip>)}
+      {view === 'run' ? (
+        <div className="space-y-5">
+          <section className={`${CARD} p-5 sm:p-6 space-y-4`}>
+            {setPicker}
+            <div className="grid grid-cols-3 gap-2">
+              {stat('Listening', `${lcN}/100`, 'câu 1–100', lcN > 0)}
+              {stat('Reading', `${rcN}/100`, 'câu 101–200', rcN > 0)}
+              {stat('Audio', `${audioGroups}/${listenGroups.length}`, fullAudioInfo ? 'có audio tổng' : 'nhóm đã gắn', audioGroups > 0 || !!fullAudioInfo)}
             </div>
-            <label className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
-              <input type="checkbox" checked={instant} onChange={(e) => setInstant(e.target.checked)} /> Xem đáp án và bản dịch ngay sau mỗi câu (bỏ chọn để nộp bài cuối phiên)
-            </label>
-          </div>
-        ) : null}
-        <Btn onClick={() => setRun({ key: 1, set, mode, part, instant })} disabled={modeCount(mode) === 0} icon="zap">Bắt đầu</Btn>
-        {modeCount(mode) === 0 ? <p className="text-xs text-amber-700 dark:text-amber-300">Bộ đề này chưa có câu hỏi cho chế độ đã chọn.</p> : null}
-      </section>
+            <div className="flex gap-1.5 flex-wrap text-xs">
+              {counts.map((c, i) => <span key={i} className={`rounded-full px-2.5 py-1 font-semibold ${c ? 'bg-teal-50 text-teal-800 dark:bg-teal-500/15 dark:text-teal-200' : 'bg-slate-100 text-slate-400 dark:bg-slate-700'}`}>Part {i + 1}: {c}</span>)}
+            </div>
+            {lcN + rcN < 200 || (audioGroups === 0 && !fullAudioInfo) ? (
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {lcN + rcN < 200 ? 'Bộ đề chưa đủ 200 câu. ' : ''}{audioGroups === 0 && !fullAudioInfo ? 'Chưa gắn audio nên phần nghe dùng giọng đọc máy. ' : ''}
+                <button type="button" onClick={() => setView('manage')} className="font-semibold text-teal-700 dark:text-teal-300 underline">Nạp đề hoặc gắn audio</button>
+              </p>
+            ) : null}
+          </section>
+
+          <section className={`${CARD} p-5 sm:p-6 space-y-4`}>
+            <h3 className="font-bold">Chọn chế độ</h3>
+            <div className="grid sm:grid-cols-2 gap-2.5">
+              {Object.keys(EXAM_MODES).map((m) => (
+                <button key={m} type="button" onClick={() => setMode(m)} className={`text-left rounded-2xl border-2 p-4 transition ${mode === m ? 'border-teal-500 bg-teal-50 dark:bg-teal-500/10' : 'border-slate-200 dark:border-slate-700'}`}>
+                  <p className="font-bold text-sm">{EXAM_MODES[m].label}</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{EXAM_MODES[m].min ? `Đếm ngược ${EXAM_MODES[m].min} phút` : 'Không giới hạn thời gian'} · {modeCount(m)} câu</p>
+                </button>
+              ))}
+            </div>
+            {mode === 'part' ? (
+              <div className="space-y-3">
+                <div className="flex gap-2 overflow-x-auto pb-1">
+                  {[1, 2, 3, 4, 5, 6, 7].map((p) => <span key={p} className="shrink-0"><Chip active={part === p} onClick={() => setPart(p)}>Part {p}</Chip></span>)}
+                </div>
+                <label className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
+                  <input type="checkbox" checked={instant} onChange={(e) => setInstant(e.target.checked)} /> Xem đáp án và bản dịch ngay sau mỗi câu (bỏ chọn để nộp bài cuối phiên)
+                </label>
+              </div>
+            ) : null}
+            <button type="button" onClick={() => setRun({ key: 1, set, mode, part, instant })} disabled={modeCount(mode) === 0} className={`w-full inline-flex items-center justify-center gap-2 rounded-2xl py-4 text-lg font-bold shadow-md transition active:scale-[.99] disabled:opacity-50 ${VARIANTS.primary}`}>
+              <Icon n="zap" size={22} /> Bắt đầu làm bài
+            </button>
+            {modeCount(mode) === 0 ? <p className="text-xs text-amber-700 dark:text-amber-300">Bộ đề này chưa có câu hỏi cho chế độ đã chọn.</p> : null}
+          </section>
+        </div>
+      ) : (
+        <div className="space-y-5">
+          <section className={`${CARD} p-5 sm:p-6 space-y-4`}>
+            <h3 className="font-bold">Bộ đề đang quản lý</h3>
+            {setPicker}
+            <p className="text-xs text-slate-500 dark:text-slate-400">Listening (câu 1–100): {lcN} câu · Reading (câu 101–200): {rcN} câu</p>
+          </section>
+
+          <section className={`${CARD} p-5 sm:p-6 space-y-4`}>
+            <h3 className="font-bold">Nạp đề (CSV / PDF)</h3>
+            <SaveTarget app={app} target={target} setTarget={setTarget} />
+            <div className="flex gap-2 flex-wrap">
+              <label className={`inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold cursor-pointer transition ${VARIANTS.primary}`}>
+                <Icon n="upload" size={18} /> Import đề từ CSV
+                <input id="exam-csv" type="file" accept=".csv,text/csv" className="sr-only" onChange={onFile} />
+              </label>
+              <Btn variant="soft" icon="download" onClick={downloadSampleCsv}>Tải file CSV mẫu</Btn>
+              <Btn variant="soft" icon="file" onClick={() => setPdfOpen((v) => !v)}>{pdfOpen ? 'Đóng import PDF' : 'Import đề từ PDF'}</Btn>
+            </div>
+            {pdfOpen ? <PdfImport app={app} target={target} onDone={(id) => { setSetId(id); setPdfOpen(false); }} /> : null}
+            {err ? <div className="rounded-xl bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-300 text-sm p-3">{err}</div> : null}
+            <details className="rounded-xl bg-slate-50 dark:bg-slate-900/60 p-3 text-sm">
+              <summary className="cursor-pointer font-semibold">Định dạng file CSV (UTF-8)</summary>
+              <p className="mt-2 text-slate-600 dark:text-slate-300">Các cột: <code className="text-xs">{EXAM_COLS.join(', ')}</code>. Mỗi dòng là một câu hỏi; các câu cùng <b>group_id</b> dùng chung audio và đoạn văn (chỉ cần điền ở dòng đầu). Dùng dấu ngoặc kép cho ô có dấu phẩy hoặc xuống dòng. Part 1–2 để trống option nếu muốn ẩn nội dung đáp án như đề thật.</p>
+            </details>
+          </section>
+
+          <section className={`${CARD} p-5 sm:p-6 space-y-4`}>
+            <h3 className="font-bold">Audio (gắn file / tự cắt / kiểm tra từng nhóm)</h3>
+            <AudioAttach app={app} set={set} onChange={() => bumpAudio((v) => v + 1)} />
+          </section>
+
+          <section className={`${CARD} p-5 sm:p-6 space-y-4`}>
+            <h3 className="font-bold">Áp bảng đáp án cho bộ đề đang chọn</h3>
+            <ApplyKey app={app} set={set} />
+          </section>
+        </div>
+      )}
     </div>
   );
 };
@@ -5431,6 +5684,7 @@ const Practice = ({ app, go }) => {
   const [mode, setMode] = useState('trans');
   const [deck, setDeck] = useState('__all');
   const [weakOnly, setWeakOnly] = useState(false);
+  const [optOpen, setOptOpen] = useState(false);
   const list = useMemo(() => app.words.filter((w) => (deck === '__all' || w.deck === deck) && (!weakOnly || isWeak(w, app.today))), [app.words, deck, weakOnly]);
   const s = app.data.settings;
   const tabs = [
@@ -5444,27 +5698,43 @@ const Practice = ({ app, go }) => {
   return (
     <div>
       <PageTitle title="Luyện tập" sub="Chọn một chế độ để ghi nhớ từ vựng lâu hơn." right={<DeckSelect app={app} value={deck} onChange={setDeck} />} />
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 mb-4 p-1 rounded-2xl bg-slate-200/70 dark:bg-slate-800">
+      <div className="flex gap-1.5 overflow-x-auto mb-4 p-1.5 rounded-2xl bg-slate-200/70 dark:bg-slate-800 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {tabs.map((t) => (
           <button
             key={t.id}
             type="button"
             onClick={() => setMode(t.id)}
-            className={`inline-flex items-center justify-center gap-2 rounded-xl px-3 py-3 text-sm font-semibold transition ${mode === t.id ? 'bg-white dark:bg-slate-700 shadow text-teal-700 dark:text-teal-200' : 'text-slate-600 dark:text-slate-400'}`}
+            className={`shrink-0 inline-flex items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold whitespace-nowrap transition ${mode === t.id ? 'bg-white dark:bg-slate-700 shadow text-teal-700 dark:text-teal-200' : 'text-slate-600 dark:text-slate-400'}`}
           >
             <Icon n={t.icon} size={18} /> {t.label}
           </button>
         ))}
       </div>
-      <div className="flex gap-2 flex-wrap mb-6 items-center">
-        <Icon n="volume" size={18} className="text-slate-400" />
-        <Chip active={s.accent === 'en-US'} onClick={() => app.setSetting('accent', 'en-US')}>Giọng Mỹ</Chip>
-        <Chip active={s.accent === 'en-GB'} onClick={() => app.setSetting('accent', 'en-GB')}>Giọng Anh</Chip>
-        <Chip active={s.rate === 1} onClick={() => app.setSetting('rate', 1)}>1.0x</Chip>
-        <Chip active={s.rate === 0.7} onClick={() => app.setSetting('rate', 0.7)}>Chậm 0.7x</Chip>
-        <span className="mx-1 text-slate-300 dark:text-slate-600">|</span>
-        <Chip active={!weakOnly} onClick={() => setWeakOnly(false)}>Tất cả từ</Chip>
-        <Chip active={weakOnly} onClick={() => setWeakOnly(true)}>Chỉ từ chưa thuộc / hay quên</Chip>
+      <div className="mb-6">
+        <button type="button" onClick={() => setOptOpen((v) => !v)} aria-expanded={optOpen} className="inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-semibold text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700">
+          <Icon n="sliders" size={16} /> Tùy chỉnh học
+          {weakOnly ? <span className="rounded-full bg-amber-500 text-white text-[10px] font-bold px-2 py-0.5">Lọc từ yếu</span> : null}
+          <Icon n={optOpen ? 'chevronUp' : 'chevronDown'} size={16} />
+        </button>
+        {optOpen ? (
+          <div className={`${CARD} mt-2 p-4 space-y-3 rise`}>
+            <div className="flex gap-2 flex-wrap items-center">
+              <span className="text-xs font-semibold text-slate-500 w-20">Giọng đọc</span>
+              <Chip active={s.accent === 'en-US'} onClick={() => app.setSetting('accent', 'en-US')}>Giọng Mỹ</Chip>
+              <Chip active={s.accent === 'en-GB'} onClick={() => app.setSetting('accent', 'en-GB')}>Giọng Anh</Chip>
+            </div>
+            <div className="flex gap-2 flex-wrap items-center">
+              <span className="text-xs font-semibold text-slate-500 w-20">Tốc độ</span>
+              <Chip active={s.rate === 1} onClick={() => app.setSetting('rate', 1)}>1.0x</Chip>
+              <Chip active={s.rate === 0.7} onClick={() => app.setSetting('rate', 0.7)}>Chậm 0.7x</Chip>
+            </div>
+            <div className="flex gap-2 flex-wrap items-center">
+              <span className="text-xs font-semibold text-slate-500 w-20">Từ luyện</span>
+              <Chip active={!weakOnly} onClick={() => setWeakOnly(false)}>Tất cả từ</Chip>
+              <Chip active={weakOnly} onClick={() => setWeakOnly(true)}>Chỉ từ chưa thuộc / hay quên</Chip>
+            </div>
+          </div>
+        ) : null}
       </div>
       {list.length === 0 ? (
         <Empty title="Bộ từ này đang trống" text={weakOnly ? 'Không còn từ nào chưa thuộc hoặc hay quên trong bộ này. Hãy chuyển sang “Tất cả từ”.' : 'Hãy thêm từ vào kho để bắt đầu luyện tập.'} action={<Btn icon="plus" onClick={() => go('words')}>Đến kho từ vựng</Btn>} />
@@ -6527,6 +6797,7 @@ const CloudPanel = ({ app }) => {
   );
 };
 
+const MOBILE_NAV = ['home', 'words', 'review', 'practice', 'exam'];
 const NAV = [
   { id: 'home', label: 'Trang chủ', icon: 'home' },
   { id: 'words', label: 'Từ vựng', icon: 'book' },
@@ -6839,32 +7110,44 @@ function App() {
           <span className="w-8 h-8 rounded-lg bg-teal-600 text-white flex items-center justify-center"><Icon n="book" size={18} /></span>
           <span className="font-extrabold tracking-tight">VocabFlow</span>
         </div>
-        <div className="flex items-center">
+        <div className="flex items-center gap-0.5">
           <CloudBadge cloud={cloud} compact onClick={() => setTab('settings')} />
-          <button type="button" aria-label="Đổi giao diện sáng tối" onClick={() => setSetting('theme', isDark ? 'light' : 'dark')} className="p-2 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800">
-          <Icon n={isDark ? 'sun' : 'moon'} size={20} />
-        </button>
+          <button type="button" aria-label="Trò chơi" onClick={() => setTab('games')} className={`p-2.5 rounded-full ${tab === 'games' ? 'bg-teal-50 dark:bg-teal-500/15 text-teal-700 dark:text-teal-200' : 'hover:bg-slate-100 dark:hover:bg-slate-800'}`}>
+            <Icon n="gamepad" size={20} />
+          </button>
+          <button type="button" aria-label="Đổi giao diện sáng tối" onClick={() => setSetting('theme', isDark ? 'light' : 'dark')} className="p-2.5 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800">
+            <Icon n={isDark ? 'sun' : 'moon'} size={20} />
+          </button>
+          <button type="button" aria-label="Cài đặt" onClick={() => setTab('settings')} className={`p-2.5 rounded-full ${tab === 'settings' ? 'bg-teal-50 dark:bg-teal-500/15 text-teal-700 dark:text-teal-200' : 'hover:bg-slate-100 dark:hover:bg-slate-800'}`}>
+            <Icon n="sliders" size={20} />
+          </button>
         </div>
       </header>
 
       <main className="flex-1 min-w-0 overflow-y-auto">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 py-5 sm:py-8 pb-8">{page()}</div>
+        <div className="max-w-4xl mx-auto px-4 sm:px-6 py-5 sm:py-8 pb-24 md:pb-8">{page()}</div>
       </main>
 
-      <nav className="md:hidden grid grid-cols-7 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-        {NAV.map((n) => (
+      <nav className="md:hidden grid grid-cols-5 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 pb-[env(safe-area-inset-bottom)]">
+        {NAV.filter((n) => MOBILE_NAV.includes(n.id)).map((n) => (
           <button
             key={n.id}
             type="button"
             onClick={() => setTab(n.id)}
-            className={`relative flex flex-col items-center gap-0.5 py-2 text-[10px] font-semibold ${tab === n.id ? 'text-teal-700 dark:text-teal-300' : 'text-slate-500 dark:text-slate-400'}`}
+            className={`relative flex flex-col items-center justify-center gap-1 py-3 text-[11px] font-semibold transition active:bg-slate-100 dark:active:bg-slate-800 ${tab === n.id ? 'text-teal-700 dark:text-teal-300' : 'text-slate-500 dark:text-slate-400'}`}
           >
-            <Icon n={n.icon} size={21} />
+            <Icon n={n.icon} size={24} />
             {n.short || n.label}
-            {n.id === 'review' && due > 0 ? <span className="absolute top-1 right-[22%] min-w-[1.1rem] h-[1.1rem] text-[10px] leading-[1.1rem] text-center font-bold rounded-full bg-amber-500 text-white">{due}</span> : null}
+            {n.id === 'review' && due > 0 ? <span className="absolute top-1.5 right-[18%] min-w-[1.1rem] h-[1.1rem] text-[10px] leading-[1.1rem] text-center font-bold rounded-full bg-amber-500 text-white">{due}</span> : null}
           </button>
         ))}
       </nav>
+
+      {(tab === 'home' || tab === 'words') && !addOpen && !editing ? (
+        <button type="button" aria-label="Thêm từ mới" onClick={() => setAddOpen('manual')} className="fixed z-30 right-4 bottom-[5.25rem] md:right-8 md:bottom-8 w-14 h-14 rounded-full bg-teal-600 hover:bg-teal-700 text-white shadow-lg shadow-teal-900/25 flex items-center justify-center transition active:scale-95">
+          <Icon n="plus" size={28} />
+        </button>
+      ) : null}
 
       {addOpen ? (
         <Modal title="Thêm từ vựng" onClose={() => setAddOpen(null)} wide>
