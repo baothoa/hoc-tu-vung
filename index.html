@@ -244,6 +244,7 @@ const defaultData = () => ({
   stats: { days: [], points: 0, bestQuiz: 0, bestMatch: 0, bestScramble: 0 },
   savedListening: [],
   savedPassages: [],
+  examSets: [],
 });
 
 const loadData = () => {
@@ -270,6 +271,7 @@ const loadData = () => {
           stats: { ...base.stats, ...(d.stats || {}) },
           savedListening: Array.isArray(d.savedListening) ? d.savedListening.slice(0, 15) : [],
           savedPassages: Array.isArray(d.savedPassages) ? d.savedPassages.slice(0, 15) : [],
+          examSets: Array.isArray(d.examSets) ? d.examSets : [],
         };
       }
     }
@@ -394,6 +396,8 @@ const ICONS = {
   swap: '<path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/>',
   folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
   type: '<polyline points="4 7 4 4 20 4 20 7"/><line x1="9" x2="15" y1="20" y2="20"/><line x1="12" x2="12" y1="4" y2="20"/>',
+  file: '<path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5Z"/><polyline points="14 2 14 8 20 8"/>',
+  flag: '<path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" x2="4" y1="22" y2="15"/>',
 };
 
 const Icon = ({ n, size = 20, className = '' }) => (
@@ -749,7 +753,7 @@ const WordForm = ({ app, initial, onSubmit, submitText = 'Lưu từ' }) => {
     synText: initial && initial.synonyms ? initial.synonyms.join(', ') : '',
     ...initial,
   }));
-  const [newDeck, setNewDeck] = useState('');
+  const [newDeck, setNewDeck] = useState(() => (initial && initial.deck && !app.decks.includes(initial.deck) ? initial.deck : ''));
   const [aiLoading, setAiLoading] = useState(false);
   const [aiErr, setAiErr] = useState('');
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
@@ -1426,6 +1430,7 @@ const Review = ({ app, go }) => {
     );
   }
 
+  const live = dir === 'vi-en' && !flipped && status === 'ask' ? prefixState(val, w, true) : null;
   const pct = Math.round((idx / queue.length) * 100);
 
   return (
@@ -1473,7 +1478,7 @@ const Review = ({ app, go }) => {
             <input
               id="review-input"
               ref={inputRef}
-              className={`${INPUT} !text-lg text-center ${status === 'retry' ? '!border-rose-500' : ''} ${status === 'right' ? '!border-emerald-500 !bg-emerald-50 dark:!bg-emerald-500/10' : ''}`}
+              className={`${INPUT} !text-lg text-center ${status === 'retry' ? '!border-rose-500 !bg-rose-50 dark:!bg-rose-500/10' : ''} ${status === 'right' ? 'pop !border-emerald-600 !bg-emerald-100 dark:!bg-emerald-500/25' : ''} ${liveCls(live)}`}
               value={val}
               onChange={(e) => setVal(e.target.value)}
               disabled={flipped}
@@ -1482,6 +1487,7 @@ const Review = ({ app, go }) => {
               autoCapitalize="off"
               spellCheck={false}
             />
+            <LiveHint live={live} />
             {!flipped ? (
               <div className="flex gap-2 justify-center flex-wrap">
                 <button type="submit" className={`inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold ${VARIANTS.primary}`}>
@@ -1495,8 +1501,8 @@ const Review = ({ app, go }) => {
         )}
 
         <div className="min-h-[1.5rem] text-sm font-semibold">
-          {status === 'retry' ? <span className="text-rose-600 dark:text-rose-400">Chưa đúng, hãy thử lại hoặc bấm “Hiện 4 đáp án”.</span> : null}
-          {status === 'right' && !synHit ? <span className="text-emerald-600 dark:text-emerald-400">Chính xác!</span> : null}
+          {status === 'retry' ? <span className="text-rose-600 dark:text-rose-400">✗ Chưa đúng! Gợi ý: 2 chữ cái đầu là “{answerText.slice(0, 2)}”. Thử lại hoặc bấm “Hiện 4 đáp án”.</span> : null}
+          {status === 'right' && !synHit ? <span className="inline-flex rounded-full bg-emerald-600 text-white px-3 py-1 font-bold pop">✓ Correct!</span> : null}
           {status === 'right' && synHit ? <span className="text-emerald-600 dark:text-emerald-400">Đúng từ đồng nghĩa! Từ chính của thẻ này là: {w.word}</span> : null}
           {status === 'wrong' ? <span className="text-rose-600 dark:text-rose-400">Chưa đúng. Đáp án: {answerText}</span> : null}
           {status === 'shown' ? <span className="text-amber-600 dark:text-amber-400">Đáp án: {answerText}</span> : null}
@@ -1636,93 +1642,197 @@ const Flashcards = ({ list, app }) => {
   );
 };
 
-const Typing = ({ list, app }) => {
-  const order = useMemo(() => shuffle(list), [list]);
+const stripVi = (s) => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D');
+const normAns = (s) => stripVi(s).toLowerCase().replace(/\s+/g, ' ').trim();
+const meaningCandidates = (m) => [m, ...String(m).split(/[,;/]/)].map(normAns).filter(Boolean);
+
+/* ----- Tiện ích luyện tập: gõ đúng từng chữ, hỏi nối tiếp đồng nghĩa, hàng đợi thích ứng ----- */
+const LIVE_OK = '!border-emerald-500 !bg-emerald-50/70 dark:!bg-emerald-500/15';
+const LIVE_MISS = '!border-amber-500 !bg-amber-50/50 dark:!bg-amber-500/10';
+
+const prefixState = (val, w, withSyn = true) => {
+  const v = String(val || '').trim().toLowerCase();
+  if (!v) return null;
+  const targets = [w.word, ...(withSyn ? w.synonyms || [] : [])].map((x) => String(x).trim().toLowerCase());
+  const hit = targets.find((x) => x.startsWith(v));
+  return hit ? { ok: true, len: v.length, total: hit.length } : { ok: false };
+};
+
+const liveCls = (live) => (live ? (live.ok ? LIVE_OK : LIVE_MISS) : '');
+
+const LiveHint = ({ live }) =>
+  live ? (
+    live.ok ? (
+      <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">Đang khớp từng chữ cái với từ mục tiêu ({live.len}/{live.total} ký tự)</p>
+    ) : (
+      <p className="text-xs font-semibold text-amber-700 dark:text-amber-300">Chữ cái chưa khớp với từ của thẻ này (tránh nhầm từ đồng nghĩa)</p>
+    )
+  ) : null;
+
+const CorrectBadge = () => <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 text-white px-3 py-1 text-sm font-bold pop">✓ Correct!</span>;
+const WrongBadge = () => <span className="inline-flex items-center gap-1 rounded-full bg-rose-600 text-white px-3 py-1 text-sm font-bold">✗ Chưa đúng!</span>;
+
+const useQueue = (makeItems, app, wordOf = (x) => x) => {
+  const [queue, setQueue] = useState(makeItems);
   const [i, setI] = useState(0);
+  const [fin, setFin] = useState(false);
+  const [round, setRound] = useState(0);
+  const [stat, setStat] = useState({ ok: 0, answered: 0 });
+  const mark = (right) => setStat((s) => ({ ok: s.ok + (right ? 1 : 0), answered: s.answered + 1 }));
+  const grade = (id) => {
+    const item = queue[i];
+    app.rateWord(wordOf(item).id, id);
+    let len = queue.length;
+    if (id === 'forgot' || id === 'hard') {
+      setQueue((q) => {
+        const c = [...q];
+        c.splice(Math.min(i + 3, c.length), 0, item);
+        return c;
+      });
+      len += 1;
+    }
+    if (i + 1 >= len) setFin(true);
+    else setI(i + 1);
+  };
+  const restart = () => {
+    setQueue(makeItems());
+    setI(0);
+    setFin(false);
+    setStat({ ok: 0, answered: 0 });
+    setRound((r) => r + 1);
+  };
+  return { queue, i, item: queue[i], fin, grade, restart, round, stat, mark };
+};
+
+const QueueDone = ({ title, qu }) => (
+  <div className={`${CARD} p-8 text-center space-y-4 max-w-xl mx-auto`}>
+    <div className="w-16 h-16 mx-auto rounded-full bg-teal-600 text-white flex items-center justify-center">
+      <Icon n="trophy" size={32} />
+    </div>
+    <h2 className="text-2xl font-extrabold">{title}</h2>
+    <p className="text-slate-500 dark:text-slate-400">
+      Trả lời đúng <b>{qu.stat.ok}</b> / {qu.stat.answered} lượt. Từ chọn Quên hoặc Khó đã được lặp lại trong phiên.
+    </p>
+    <Btn onClick={qu.restart} icon="refresh">Luyện lại</Btn>
+  </div>
+);
+
+const AfterAnswer = ({ w, app, right, onGrade, auto = true }) => {
+  const syns = w.synonyms || [];
+  const [chal, setChal] = useState('');
+  const [res, setRes] = useState(null);
+  const timer = useRef(null);
+  const og = useRef(onGrade);
+  og.current = onGrade;
+  const mo = useRef(false);
+  mo.current = !!app.modalOpen;
+  const grade = (id) => {
+    clearTimeout(timer.current);
+    og.current(id);
+  };
+  useEffect(() => {
+    if (right && auto && !syns.length) timer.current = setTimeout(() => og.current('good'), 900);
+    return () => clearTimeout(timer.current);
+  }, []);
+  useEffect(() => {
+    const h = (e) => {
+      if (mo.current || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+      const tag = (e.target && e.target.tagName) || '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (['1', '2', '3', '4'].includes(e.key)) {
+        e.preventDefault();
+        grade(GRADES[Number(e.key) - 1].id);
+      }
+    };
+    window.addEventListener('keydown', h);
+    return () => window.removeEventListener('keydown', h);
+  }, []);
+  const submitChal = (e) => {
+    e.preventDefault();
+    if (res || !chal.trim()) return;
+    clearTimeout(timer.current);
+    const known = syns.map(normAns);
+    const typed = uniqSyn(splitSyn(chal), '');
+    const hit = typed.filter((t) => known.includes(normAns(t)));
+    const wrong = typed.filter((t) => !known.includes(normAns(t)));
+    const hk = hit.map(normAns);
+    if (hit.length) app.addPoints(2);
+    setRes({ hit, wrong, missing: syns.filter((x) => !hk.includes(normAns(x))) });
+  };
+  return (
+    <div className="space-y-3 text-left rise">
+      {syns.length ? (
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-700 p-3 space-y-2">
+          <label htmlFor="follow-syn" className="block text-sm font-semibold">Từ này đồng nghĩa với những từ nào?</label>
+          <form onSubmit={submitChal} className="flex gap-2">
+            <input id="follow-syn" className={`${INPUT} flex-1 min-w-0`} value={chal} onChange={(e) => setChal(e.target.value)} disabled={!!res} placeholder="Gõ các từ, cách nhau dấu phẩy" autoComplete="off" autoCapitalize="off" spellCheck={false} />
+            <button type="submit" disabled={!!res || !chal.trim()} className={`shrink-0 rounded-xl px-4 py-2 text-sm font-semibold disabled:opacity-50 ${VARIANTS.primary}`}>Kiểm tra</button>
+          </form>
+          {res ? (
+            <div className="space-y-1.5 text-sm rise">
+              <div className="flex flex-wrap gap-1.5">
+                {res.hit.map((t) => <span key={`h-${t}`} className="rounded-full px-2.5 py-1 text-xs font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200">● {t}</span>)}
+                {res.wrong.map((t) => <span key={`w-${t}`} className="rounded-full px-2.5 py-1 text-xs font-bold bg-rose-100 text-rose-800 dark:bg-rose-500/20 dark:text-rose-200 line-through">{t}</span>)}
+              </div>
+              {res.hit.length ? <p className="font-semibold text-emerald-700 dark:text-emerald-300">Đúng {res.hit.length} từ. Thưởng +2 điểm!</p> : <p className="text-slate-500 dark:text-slate-400">Chưa có từ nào khớp.</p>}
+              {res.missing.length ? <p className="text-slate-600 dark:text-slate-300">Còn lại: <b>{res.missing.join(', ')}</b></p> : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      <p className="text-center text-sm text-slate-500 dark:text-slate-400">Bạn nhớ từ này đến mức nào? (phím 1, 2, 3, 4)</p>
+      <div className="grid grid-cols-4 gap-2">
+        {GRADES.map((g, gi) => (
+          <button key={g.id} type="button" onClick={() => grade(g.id)} className={`rounded-xl py-3 font-bold transition active:scale-[.97] ${g.cls}`}>
+            <span className="block text-base">{g.label} <span className="text-[11px] font-bold opacity-80">[{gi + 1}]</span></span>
+            <span className="block text-[11px] font-medium opacity-90">{g.id === 'forgot' || g.id === 'hard' ? 'Lặp lại sau 2 câu' : 'Đẩy lịch ôn xa'}</span>
+          </button>
+        ))}
+      </div>
+      {right && auto && !syns.length ? <p className="text-center text-xs text-slate-400">Tự chuyển câu sau 0.9 giây (ghi nhận “Tốt”). Bấm một mức để chuyển ngay.</p> : null}
+    </div>
+  );
+};
+
+const TypingCard = ({ w, app, pos, total, onGrade, onResult }) => {
   const [val, setVal] = useState('');
   const [hints, setHints] = useState(0);
   const [status, setStatus] = useState('idle');
-  const [score, setScore] = useState({ ok: 0, miss: 0 });
-  const [fin, setFin] = useState(false);
+  const [synHit, setSynHit] = useState(false);
   const inputRef = useRef(null);
-  const w = order[i];
-
   useEffect(() => {
     if (inputRef.current) inputRef.current.focus();
-  }, [i, fin]);
-
-  if (fin) {
-    return (
-      <div className={`${CARD} p-8 text-center space-y-4 max-w-xl mx-auto`}>
-        <div className="w-16 h-16 mx-auto rounded-full bg-teal-600 text-white flex items-center justify-center">
-          <Icon n="trophy" size={32} />
-        </div>
-        <h2 className="text-2xl font-extrabold">Hoàn thành luyện gõ từ</h2>
-        <p className="text-slate-500 dark:text-slate-400">
-          Đúng <b>{score.ok}</b> / {order.length} từ.
-        </p>
-        <Btn
-          onClick={() => {
-            setI(0);
-            setVal('');
-            setHints(0);
-            setStatus('idle');
-            setScore({ ok: 0, miss: 0 });
-            setFin(false);
-          }}
-          icon="refresh"
-        >
-          Luyện lại
-        </Btn>
-      </div>
-    );
-  }
-
+  }, []);
   const target = w.word.trim();
-  const norm = (s) => s.trim().toLowerCase().replace(/\s+/g, ' ');
   const finished = status === 'right' || status === 'shown';
+  const live = status === 'idle' ? prefixState(val, w, true) : null;
   const pattern = target
     .split('')
     .map((c, k) => (finished || k < hints || c === ' ' ? c : '_'))
     .join(' ');
-
-  const next = () => {
-    if (i + 1 >= order.length) {
-      setFin(true);
-      return;
-    }
-    setI(i + 1);
-    setVal('');
-    setHints(0);
-    setStatus('idle');
-  };
-
   const submit = (e) => {
     e.preventDefault();
-    if (finished) {
-      next();
-      return;
-    }
-    if (!val.trim()) return;
-    if (norm(val) === norm(target)) {
+    if (finished || !val.trim()) return;
+    const nv = normAns(val);
+    const main = nv === normAns(target);
+    const syn = !main && (w.synonyms || []).map(normAns).includes(nv);
+    if (main || syn) {
+      setSynHit(syn);
       setStatus('right');
-      setScore((s) => ({ ...s, ok: s.ok + 1 }));
+      onResult(true);
       app.addPoints(hints ? 3 : 5);
       app.markStudied();
       app.speak(target);
     } else {
       setStatus('wrong');
-      setTimeout(() => setStatus((s) => (s === 'wrong' ? 'idle' : s)), 500);
+      setHints((h) => Math.max(h, 2));
+      setTimeout(() => setStatus((s) => (s === 'wrong' ? 'idle' : s)), 900);
     }
   };
-
   return (
     <div className="max-w-xl mx-auto">
       <div className="flex items-center justify-between mb-3 text-sm text-slate-500 dark:text-slate-400">
-        <span className="font-semibold tabular-nums">
-          {i + 1} / {order.length}
-        </span>
-        <span className="font-semibold">Đúng: {score.ok}</span>
+        <span className="font-semibold tabular-nums">Câu {pos} / {total}</span>
       </div>
       <div className={`${CARD} p-6 sm:p-8 text-center space-y-5`}>
         <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">Gõ lại từ tiếng Anh có nghĩa</p>
@@ -1736,7 +1846,7 @@ const Typing = ({ list, app }) => {
           <input
             id="typing-input"
             ref={inputRef}
-            className={`${INPUT} !text-lg text-center ${status === 'wrong' ? 'shake !border-rose-500' : ''} ${status === 'right' ? '!border-emerald-500 !bg-emerald-50 dark:!bg-emerald-500/10' : ''}`}
+            className={`${INPUT} !text-lg text-center ${status === 'wrong' ? 'shake !border-rose-500 !bg-rose-50 dark:!bg-rose-500/10' : ''} ${status === 'right' ? 'pop !border-emerald-600 !bg-emerald-100 dark:!bg-emerald-500/25' : ''} ${liveCls(live)}`}
             value={val}
             onChange={(e) => setVal(e.target.value)}
             disabled={finished}
@@ -1745,131 +1855,65 @@ const Typing = ({ list, app }) => {
             autoCapitalize="off"
             spellCheck={false}
           />
-          <div className="min-h-[1.5rem] text-sm font-semibold">
-            {status === 'right' ? <span className="text-emerald-600 dark:text-emerald-400">Chính xác! {w.ipa}</span> : null}
-            {status === 'wrong' ? <span className="text-rose-600 dark:text-rose-400">Chưa đúng, hãy thử lại.</span> : null}
+          <LiveHint live={live} />
+          <div className="min-h-[1.75rem] text-sm font-semibold space-y-1">
+            {status === 'right' ? <div className="space-y-1"><CorrectBadge /><p className="text-emerald-700 dark:text-emerald-300">{synHit ? `Đúng từ đồng nghĩa! Từ chính của thẻ này là: ${w.word}` : w.ipa}</p></div> : null}
+            {status === 'wrong' ? <div className="space-y-1"><WrongBadge /><p className="text-rose-600 dark:text-rose-400">Gợi ý: 2 chữ cái đầu là “{target.slice(0, 2)}”. Hãy sửa lại.</p></div> : null}
             {status === 'shown' ? <span className="text-amber-600 dark:text-amber-400">Đáp án: {target}</span> : null}
           </div>
-          <div className="flex gap-2 justify-center flex-wrap">
-            {!finished ? (
-              <>
-                <Btn variant="soft" icon="bulb" onClick={() => setHints((h) => Math.min(h + 1, target.length))} disabled={hints >= target.length}>
-                  Gợi ý chữ cái
-                </Btn>
-                <Btn variant="ghost" onClick={() => {
-                  setStatus('shown');
-                  setScore((s) => ({ ...s, miss: s.miss + 1 }));
-                }}>
-                  Xem đáp án
-                </Btn>
-                <button type="submit" className={`inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold ${VARIANTS.primary}`}>
-                  <Icon n="check" size={18} /> Kiểm tra
-                </button>
-              </>
-            ) : (
-              <button type="submit" className={`inline-flex items-center gap-2 rounded-xl px-6 py-2.5 text-sm font-semibold ${VARIANTS.primary}`}>
-                {i + 1 >= order.length ? 'Xem kết quả' : 'Từ tiếp theo'} <Icon n="chevronRight" size={18} />
+          {!finished ? (
+            <div className="flex gap-2 justify-center flex-wrap">
+              <Btn variant="soft" icon="bulb" onClick={() => setHints((h) => Math.min(h + 1, target.length))} disabled={hints >= target.length}>Gợi ý chữ cái</Btn>
+              <Btn variant="ghost" onClick={() => { setStatus('shown'); onResult(false); }}>Xem đáp án</Btn>
+              <button type="submit" className={`inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold ${VARIANTS.primary}`}>
+                <Icon n="check" size={18} /> Kiểm tra
               </button>
-            )}
-          </div>
+            </div>
+          ) : null}
         </form>
+        {finished ? <AfterAnswer w={w} app={app} right={status === 'right'} onGrade={onGrade} /> : null}
       </div>
     </div>
   );
 };
 
-const stripVi = (s) => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D');
-const normAns = (s) => stripVi(s).toLowerCase().replace(/\s+/g, ' ').trim();
-const meaningCandidates = (m) => [m, ...String(m).split(/[,;/]/)].map(normAns).filter(Boolean);
+const Typing = ({ list, app }) => {
+  const qu = useQueue(() => shuffle(list), app);
+  if (qu.fin) return <QueueDone title="Hoàn thành luyện gõ từ" qu={qu} />;
+  return <TypingCard key={`${qu.round}-${qu.i}`} w={qu.item} app={app} pos={qu.i + 1} total={qu.queue.length} onGrade={qu.grade} onResult={qu.mark} />;
+};
 
-const Listening = ({ list, app }) => {
-  const order = useMemo(() => shuffle(list), [list]);
-  const [i, setI] = useState(0);
+const ListeningCard = ({ w, app, pos, total, onGrade, onResult }) => {
   const [val, setVal] = useState('');
   const [status, setStatus] = useState('idle');
-  const [ok, setOk] = useState(0);
-  const [fin, setFin] = useState(false);
   const inputRef = useRef(null);
-  const w = order[i];
-
   useEffect(() => {
     if (inputRef.current) inputRef.current.focus();
-  }, [i, fin]);
-
-  useEffect(() => {
-    if (!fin && w) app.speak(w.word);
-  }, [i, fin]);
-
-  if (fin) {
-    return (
-      <div className={`${CARD} p-8 text-center space-y-4 max-w-xl mx-auto`}>
-        <div className="w-16 h-16 mx-auto rounded-full bg-teal-600 text-white flex items-center justify-center">
-          <Icon n="trophy" size={32} />
-        </div>
-        <h2 className="text-2xl font-extrabold">Hoàn thành luyện nghe</h2>
-        <p className="text-slate-500 dark:text-slate-400">
-          Nghe đúng <b>{ok}</b> / {order.length} từ.
-        </p>
-        <Btn
-          onClick={() => {
-            setI(0);
-            setVal('');
-            setStatus('idle');
-            setOk(0);
-            setFin(false);
-          }}
-          icon="refresh"
-        >
-          Luyện lại
-        </Btn>
-      </div>
-    );
-  }
-
+    app.speak(w.word);
+  }, []);
   const finished = status === 'right' || status === 'shown';
-
-  const next = () => {
-    if (i + 1 >= order.length) {
-      setFin(true);
-      return;
-    }
-    setI(i + 1);
-    setVal('');
-    setStatus('idle');
-  };
-
+  const live = status === 'idle' ? prefixState(val, w, false) : null;
   const submit = (e) => {
     e.preventDefault();
-    if (finished) {
-      next();
-      return;
-    }
-    if (!val.trim()) return;
+    if (finished || !val.trim()) return;
     if (normAns(val) === normAns(w.word)) {
       setStatus('right');
-      setOk((c) => c + 1);
+      onResult(true);
       app.addPoints(5);
       app.markStudied();
     } else {
       setStatus('wrong');
-      setTimeout(() => setStatus((s) => (s === 'wrong' ? 'idle' : s)), 500);
+      setTimeout(() => setStatus((s) => (s === 'wrong' ? 'idle' : s)), 900);
     }
   };
-
   return (
     <div className="max-w-xl mx-auto">
       <div className="flex items-center justify-between mb-3 text-sm text-slate-500 dark:text-slate-400">
-        <span className="font-semibold tabular-nums">{i + 1} / {order.length}</span>
-        <span className="font-semibold">Đúng: {ok}</span>
+        <span className="font-semibold tabular-nums">Câu {pos} / {total}</span>
       </div>
       <div className={`${CARD} p-6 sm:p-8 text-center space-y-5`}>
         <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">Nghe và gõ lại từ tiếng Anh</p>
-        <button
-          type="button"
-          aria-label="Nghe từ"
-          onClick={() => app.speak(w.word)}
-          className="mx-auto w-28 h-28 rounded-full bg-teal-600 hover:bg-teal-700 text-white flex items-center justify-center shadow-lg active:scale-95 transition"
-        >
+        <button type="button" aria-label="Nghe từ" onClick={() => app.speak(w.word)} className="mx-auto w-28 h-28 rounded-full bg-teal-600 hover:bg-teal-700 text-white flex items-center justify-center shadow-lg active:scale-95 transition">
           <Icon n="volume" size={52} />
         </button>
         <div className="flex gap-2 justify-center flex-wrap">
@@ -1880,7 +1924,7 @@ const Listening = ({ list, app }) => {
           <input
             id="listen-input"
             ref={inputRef}
-            className={`${INPUT} !text-lg text-center ${status === 'wrong' ? 'shake !border-rose-500' : ''} ${status === 'right' ? '!border-emerald-500 !bg-emerald-50 dark:!bg-emerald-500/10' : ''}`}
+            className={`${INPUT} !text-lg text-center ${status === 'wrong' ? 'shake !border-rose-500 !bg-rose-50 dark:!bg-rose-500/10' : ''} ${status === 'right' ? 'pop !border-emerald-600 !bg-emerald-100 dark:!bg-emerald-500/25' : ''} ${liveCls(live)}`}
             value={val}
             onChange={(e) => setVal(e.target.value)}
             disabled={finished}
@@ -1889,9 +1933,10 @@ const Listening = ({ list, app }) => {
             autoCapitalize="off"
             spellCheck={false}
           />
-          <div className="min-h-[1.5rem] text-sm font-semibold">
-            {status === 'right' ? <span className="text-emerald-600 dark:text-emerald-400">Chính xác!</span> : null}
-            {status === 'wrong' ? <span className="text-rose-600 dark:text-rose-400">Chưa đúng, hãy nghe lại và thử tiếp.</span> : null}
+          <LiveHint live={live} />
+          <div className="min-h-[1.75rem] text-sm font-semibold space-y-1">
+            {status === 'right' ? <CorrectBadge /> : null}
+            {status === 'wrong' ? <div className="space-y-1"><WrongBadge /><p className="text-rose-600 dark:text-rose-400">Gợi ý: 2 chữ cái đầu là “{w.word.slice(0, 2)}”. Hãy nghe lại và sửa.</p></div> : null}
             {status === 'shown' ? <span className="text-amber-600 dark:text-amber-400">Đáp án được hiển thị bên dưới.</span> : null}
           </div>
           {finished ? (
@@ -1902,105 +1947,47 @@ const Listening = ({ list, app }) => {
               <SynChips app={app} list={w.synonyms} />
               {w.example ? <p className="text-sm italic text-slate-500 dark:text-slate-400">{w.example}</p> : null}
             </div>
-          ) : null}
-          <div className="flex gap-2 justify-center flex-wrap">
-            {!finished ? (
-              <>
-                <Btn variant="ghost" onClick={() => setStatus('shown')}>Xem đáp án</Btn>
-                <button type="submit" className={`inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold ${VARIANTS.primary}`}>
-                  <Icon n="check" size={18} /> Kiểm tra
-                </button>
-              </>
-            ) : (
-              <button type="submit" className={`inline-flex items-center gap-2 rounded-xl px-6 py-2.5 text-sm font-semibold ${VARIANTS.primary}`}>
-                {i + 1 >= order.length ? 'Xem kết quả' : 'Từ tiếp theo'} <Icon n="chevronRight" size={18} />
+          ) : (
+            <div className="flex gap-2 justify-center flex-wrap">
+              <Btn variant="ghost" onClick={() => { setStatus('shown'); onResult(false); }}>Xem đáp án</Btn>
+              <button type="submit" className={`inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold ${VARIANTS.primary}`}>
+                <Icon n="check" size={18} /> Kiểm tra
               </button>
-            )}
-          </div>
+            </div>
+          )}
         </form>
+        {finished ? <AfterAnswer w={w} app={app} right={status === 'right'} onGrade={onGrade} /> : null}
       </div>
     </div>
   );
 };
 
-const TransRun = ({ list, app, dir, form }) => {
-  const qs = useMemo(
-    () =>
-      shuffle(list).map((w) => {
-        const d = dir === 'mix' ? (Math.random() < 0.5 ? 'en-vi' : 'vi-en') : dir;
-        const fm = form === 'both' ? (Math.random() < 0.5 ? 'mc' : 'type') : form;
-        let options = [];
-        if (fm === 'mc') {
-          const key = d === 'en-vi' ? 'meaning' : 'word';
-          const others = shuffle([...new Set(list.filter((x) => x.id !== w.id && x[key] !== w[key]).map((x) => x[key]))]).slice(0, 3);
-          options = shuffle([w[key], ...others]);
-        }
-        return { w, d, options, fm };
-      }),
-    [list, dir, form]
-  );
-  const [i, setI] = useState(0);
+const Listening = ({ list, app }) => {
+  const qu = useQueue(() => shuffle(list), app);
+  if (qu.fin) return <QueueDone title="Hoàn thành luyện nghe" qu={qu} />;
+  return <ListeningCard key={`${qu.round}-${qu.i}`} w={qu.item} app={app} pos={qu.i + 1} total={qu.queue.length} onGrade={qu.grade} onResult={qu.mark} />;
+};
+
+const TransCard = ({ q, app, pos, total, onGrade, onResult }) => {
   const [val, setVal] = useState('');
   const [picked, setPicked] = useState(null);
-  const [synHit, setSynHit] = useState(false);
   const [status, setStatus] = useState('idle');
-  const [ok, setOk] = useState(0);
-  const [fin, setFin] = useState(false);
+  const [synHit, setSynHit] = useState(false);
+  const [hint2, setHint2] = useState(false);
   const inputRef = useRef(null);
-  const q = qs[i];
-
   useEffect(() => {
-    if (q && q.fm === 'type' && inputRef.current) inputRef.current.focus();
-  }, [i, fin, form]);
-
-  if (fin) {
-    return (
-      <div className={`${CARD} p-8 text-center space-y-4 max-w-xl mx-auto`}>
-        <div className="w-16 h-16 mx-auto rounded-full bg-teal-600 text-white flex items-center justify-center">
-          <Icon n="trophy" size={32} />
-        </div>
-        <h2 className="text-2xl font-extrabold">Hoàn thành luyện dịch</h2>
-        <p className="text-slate-500 dark:text-slate-400">
-          Đúng <b>{ok}</b> / {qs.length} câu.
-        </p>
-        <Btn
-          onClick={() => {
-            setI(0);
-            setVal('');
-            setPicked(null);
-            setStatus('idle');
-            setOk(0);
-            setFin(false);
-          }}
-          icon="refresh"
-        >
-          Luyện lại
-        </Btn>
-      </div>
-    );
-  }
-
+    if (q.fm === 'type' && inputRef.current) inputRef.current.focus();
+  }, []);
   const enVi = q.d === 'en-vi';
   const answer = enVi ? q.w.meaning : q.w.word;
   const finished = status === 'right' || status === 'wrong' || status === 'shown';
-
+  const live = q.fm === 'type' && !enVi && status === 'idle' ? prefixState(val, q.w, true) : null;
   const award = () => {
-    setOk((c) => c + 1);
+    onResult(true);
     app.addPoints(4);
     app.markStudied();
+    if (!enVi) app.speak(q.w.word);
   };
-
-  const next = () => {
-    if (i + 1 >= qs.length) {
-      setFin(true);
-      return;
-    }
-    setI(i + 1);
-    setVal('');
-    setPicked(null);
-    setStatus('idle');
-  };
-
   const choose = (opt) => {
     if (finished) return;
     setPicked(opt);
@@ -2009,16 +1996,12 @@ const TransRun = ({ list, app, dir, form }) => {
       award();
     } else {
       setStatus('wrong');
+      onResult(false);
     }
   };
-
   const submit = (e) => {
     e.preventDefault();
-    if (finished) {
-      next();
-      return;
-    }
-    if (!val.trim()) return;
+    if (finished || !val.trim()) return;
     const cands = enVi ? meaningCandidates(q.w.meaning) : [normAns(q.w.word)];
     const mainOk = cands.includes(normAns(val));
     const synOk = !enVi && !mainOk && (q.w.synonyms || []).map(normAns).includes(normAns(val));
@@ -2028,15 +2011,14 @@ const TransRun = ({ list, app, dir, form }) => {
       award();
     } else {
       setStatus('retry');
-      setTimeout(() => setStatus((s) => (s === 'retry' ? 'idle' : s)), 500);
+      setHint2(true);
+      setTimeout(() => setStatus((s) => (s === 'retry' ? 'idle' : s)), 900);
     }
   };
-
   return (
     <div className="max-w-xl mx-auto">
       <div className="flex items-center justify-between mb-3 text-sm text-slate-500 dark:text-slate-400">
-        <span className="font-semibold tabular-nums">{i + 1} / {qs.length}</span>
-        <span className="font-semibold">Đúng: {ok}</span>
+        <span className="font-semibold tabular-nums">Câu {pos} / {total}</span>
       </div>
       <div className={`${CARD} p-6 sm:p-8 text-center space-y-5`}>
         <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">{enVi ? 'Dịch từ Anh sang Việt' : 'Dịch từ Việt sang Anh'}</p>
@@ -2062,18 +2044,17 @@ const TransRun = ({ list, app, dir, form }) => {
                 </button>
               );
             })}
-            {finished ? (
-              <Btn onClick={next} className="mt-2 !py-3">
-                {i + 1 >= qs.length ? 'Xem kết quả' : 'Câu tiếp theo'} <Icon n="chevronRight" size={18} />
-              </Btn>
-            ) : null}
+            <div className="min-h-[1.75rem] text-sm font-semibold">
+              {status === 'right' ? <CorrectBadge /> : null}
+              {status === 'wrong' ? <WrongBadge /> : null}
+            </div>
           </div>
         ) : (
           <form onSubmit={submit} className="space-y-3">
             <input
               id="trans-input"
               ref={inputRef}
-              className={`${INPUT} !text-lg text-center ${status === 'retry' ? 'shake !border-rose-500' : ''} ${status === 'right' ? '!border-emerald-500 !bg-emerald-50 dark:!bg-emerald-500/10' : ''}`}
+              className={`${INPUT} !text-lg text-center ${status === 'retry' ? 'shake !border-rose-500 !bg-rose-50 dark:!bg-rose-500/10' : ''} ${status === 'right' ? 'pop !border-emerald-600 !bg-emerald-100 dark:!bg-emerald-500/25' : ''} ${liveCls(live)}`}
               value={val}
               onChange={(e) => setVal(e.target.value)}
               disabled={finished}
@@ -2082,32 +2063,45 @@ const TransRun = ({ list, app, dir, form }) => {
               autoCapitalize="off"
               spellCheck={false}
             />
-            <div className="min-h-[1.5rem] text-sm font-semibold">
-              {status === 'right' && !synHit ? <span className="text-emerald-600 dark:text-emerald-400">Chính xác!</span> : null}
-              {status === 'right' && synHit ? <span className="text-emerald-600 dark:text-emerald-400">Đúng từ đồng nghĩa! Từ chính của thẻ này là: {q.w.word}</span> : null}
-              {status === 'retry' ? <span className="text-rose-600 dark:text-rose-400">Chưa đúng, hãy thử lại.</span> : null}
+            <LiveHint live={live} />
+            <div className="min-h-[1.75rem] text-sm font-semibold space-y-1">
+              {status === 'right' ? <div className="space-y-1"><CorrectBadge />{synHit ? <p className="text-emerald-700 dark:text-emerald-300">Đúng từ đồng nghĩa! Từ chính của thẻ này là: {q.w.word}</p> : null}</div> : null}
+              {status === 'retry' ? <div className="space-y-1"><WrongBadge /><p className="text-rose-600 dark:text-rose-400">Gợi ý: 2 chữ cái đầu là “{answer.slice(0, 2)}”. Hãy sửa lại.</p></div> : null}
               {status === 'shown' ? <span className="text-amber-600 dark:text-amber-400">Đáp án: {answer}</span> : null}
               {status === 'right' && enVi && normAns(val) !== normAns(q.w.meaning) ? <span className="block text-xs font-medium text-slate-500 mt-1">Nghĩa đầy đủ: {q.w.meaning}</span> : null}
             </div>
-            <div className="flex gap-2 justify-center flex-wrap">
-              {!finished ? (
-                <>
-                  <Btn variant="ghost" onClick={() => setStatus('shown')}>Xem đáp án</Btn>
-                  <button type="submit" className={`inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold ${VARIANTS.primary}`}>
-                    <Icon n="check" size={18} /> Kiểm tra
-                  </button>
-                </>
-              ) : (
-                <button type="submit" className={`inline-flex items-center gap-2 rounded-xl px-6 py-2.5 text-sm font-semibold ${VARIANTS.primary}`}>
-                  {i + 1 >= qs.length ? 'Xem kết quả' : 'Câu tiếp theo'} <Icon n="chevronRight" size={18} />
+            {!finished ? (
+              <div className="flex gap-2 justify-center flex-wrap">
+                <Btn variant="ghost" onClick={() => { setStatus('shown'); onResult(false); }}>Xem đáp án</Btn>
+                <button type="submit" className={`inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold ${VARIANTS.primary}`}>
+                  <Icon n="check" size={18} /> Kiểm tra
                 </button>
-              )}
-            </div>
+              </div>
+            ) : null}
           </form>
         )}
+        {finished ? <AfterAnswer w={q.w} app={app} right={status === 'right'} onGrade={onGrade} /> : null}
       </div>
     </div>
   );
+};
+
+const TransRun = ({ list, app, dir, form }) => {
+  const make = () =>
+    shuffle(list).map((w) => {
+      const d = dir === 'mix' ? (Math.random() < 0.5 ? 'en-vi' : 'vi-en') : dir;
+      const fm = form === 'both' ? (Math.random() < 0.5 ? 'mc' : 'type') : form;
+      let options = [];
+      if (fm === 'mc') {
+        const key = d === 'en-vi' ? 'meaning' : 'word';
+        const others = shuffle([...new Set(list.filter((x) => x.id !== w.id && x[key] !== w[key]).map((x) => x[key]))]).slice(0, 3);
+        options = shuffle([w[key], ...others]);
+      }
+      return { w, d, options, fm };
+    });
+  const qu = useQueue(make, app, (it) => it.w);
+  if (qu.fin) return <QueueDone title="Hoàn thành luyện dịch" qu={qu} />;
+  return <TransCard key={`${qu.round}-${qu.i}`} q={qu.item} app={app} pos={qu.i + 1} total={qu.queue.length} onGrade={qu.grade} onResult={qu.mark} />;
 };
 
 const Chip = ({ active, onClick, children }) => (
@@ -3333,10 +3327,1474 @@ const ParagraphTranslate = ({ list, app }) => {
   );
 };
 
+/* ============================== Luyện đề TOEIC: dữ liệu, CSV, tiện ích ============================== */
+const EXAM_COLS = ['test_name', 'part', 'question_num', 'group_id', 'audio_url', 'image_url', 'passage_or_transcript', 'question', 'option_a', 'option_b', 'option_c', 'option_d', 'answer', 'translation'];
+
+const parseCsv = (input) => {
+  const t = String(input || '').replace(/^﻿/, '');
+  const first = t.split(/\r?\n/)[0] || '';
+  const delim = (first.match(/;/g) || []).length > (first.match(/,/g) || []).length ? ';' : ',';
+  const rows = [];
+  let row = [];
+  let cell = '';
+  let q = false;
+  const endRow = () => {
+    row.push(cell);
+    cell = '';
+    if (row.some((x) => x.trim() !== '')) rows.push(row);
+    row = [];
+  };
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (q) {
+      if (c === '"') {
+        if (t[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else q = false;
+      } else cell += c;
+    } else if (c === '"' && cell === '') q = true;
+    else if (c === delim) {
+      row.push(cell);
+      cell = '';
+    } else if (c === '\n' || c === '\r') {
+      if (c === '\r' && t[i + 1] === '\n') i++;
+      endRow();
+    } else cell += c;
+  }
+  if (cell !== '' || row.length) endRow();
+  return rows;
+};
+
+const toCsv = (objs) => {
+  const esc = (v) => {
+    const s = String(v == null ? '' : v);
+    return /[",\n\r;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  return [EXAM_COLS.join(','), ...objs.map((o) => EXAM_COLS.map((c) => esc(o[c])).join(','))].join('\r\n');
+};
+
+const objectsToSets = (objs) => {
+  const by = new Map();
+  let bad = 0;
+  objs.forEach((o) => {
+    const part = parseInt(o.part, 10);
+    const a = String(o.answer || '').trim().toUpperCase().charAt(0);
+    const ans = a ? 'ABCD'.indexOf(a) : -1;
+    if (!(part >= 1 && part <= 7) || ans < 0) {
+      bad++;
+      return;
+    }
+    const name = String(o.test_name || '').trim() || 'Bộ đề không tên';
+    const list = by.get(name) || [];
+    by.set(name, list);
+    list.push({
+      part,
+      num: parseInt(o.question_num, 10) || 0,
+      group: String(o.group_id || '').trim(),
+      audio: String(o.audio_url || '').trim(),
+      image: String(o.image_url || '').trim(),
+      text: String(o.passage_or_transcript || '').trim(),
+      q: String(o.question || '').trim(),
+      opts: [o.option_a, o.option_b, o.option_c, o.option_d].map((x) => String(x || '').trim()),
+      ans,
+      tr: String(o.translation || '').trim(),
+    });
+  });
+  return { sets: Array.from(by, ([name, qs]) => ({ id: uid(), name, createdAt: Date.now(), qs })), bad };
+};
+
+const csvToSets = (text) => {
+  const rows = parseCsv(text);
+  if (rows.length < 2) throw new Error('File CSV trống hoặc chỉ có dòng tiêu đề.');
+  const head = rows[0].map((h) => h.trim().toLowerCase());
+  ['part', 'answer'].forEach((c) => {
+    if (!head.includes(c)) throw new Error(`Thiếu cột bắt buộc “${c}” ở dòng tiêu đề.`);
+  });
+  const objs = rows.slice(1).map((r) => {
+    const o = {};
+    head.forEach((h, i) => {
+      o[h] = r[i] == null ? '' : r[i];
+    });
+    return o;
+  });
+  const res = objectsToSets(objs);
+  if (!res.sets.length) throw new Error('Không có dòng hợp lệ nào (cần part 1-7 và answer A/B/C/D).');
+  return res;
+};
+
+const SR = (part, num, group, text, q, opts, answer, translation) => ({
+  test_name: 'Đề mẫu mini (Part 1–7)',
+  part,
+  question_num: num,
+  group_id: group,
+  audio_url: '',
+  image_url: '',
+  passage_or_transcript: text,
+  question: q,
+  option_a: opts[0] || '',
+  option_b: opts[1] || '',
+  option_c: opts[2] || '',
+  option_d: opts[3] || '',
+  answer,
+  translation,
+});
+
+const SAMPLE_EXAM_ROWS = [
+  SR(1, 1, 'p1a', '(A) A man is writing on a whiteboard.\n(B) A woman is {{reviewing}} some documents.\n(C) Some people are entering a building.\n(D) A laptop has been left on the desk.', '', [], 'B', '(A) Một người đàn ông đang viết lên bảng trắng.\n(B) Một người phụ nữ đang xem lại một số tài liệu.\n(C) Vài người đang đi vào một tòa nhà.\n(D) Một chiếc laptop bị bỏ lại trên bàn.'),
+  SR(2, 2, 'p2a', 'Where should I {{submit}} the expense report?\n(A) Last Friday.\n(B) To the accounting department.\n(C) About two hundred dollars.', '', [], 'B', 'Tôi nên nộp báo cáo chi phí ở đâu?\n(A) Thứ Sáu tuần trước.\n(B) Cho phòng kế toán.\n(C) Khoảng hai trăm đô la.'),
+  SR(2, 3, 'p2b', 'Has the {{shipment}} arrived yet?\n(A) Yes, it came this morning.\n(B) The shipping address is on the form.\n(C) I prefer the blue one.', '', [], 'A', 'Lô hàng đã đến chưa?\n(A) Rồi, nó đến sáng nay.\n(B) Địa chỉ giao hàng nằm trên mẫu đơn.\n(C) Tôi thích cái màu xanh hơn.'),
+  SR(3, 4, 'p3a', "M: Hi, Rachel. Did you finish the {{budget}} report for tomorrow's meeting?\nW: Almost. I'm still waiting for the sales figures from the marketing team.\nM: I can call them for you. I know the manager there.\nW: That would be great. I'd like to {{submit}} it before noon.", 'What are the speakers discussing?', ['A job interview', 'A budget report', 'A travel itinerary', 'A product launch'], 'B', 'M: Chào Rachel. Bạn đã xong báo cáo ngân sách cho cuộc họp ngày mai chưa?\nW: Gần xong rồi. Tôi vẫn đang chờ số liệu bán hàng từ nhóm marketing.\nM: Tôi có thể gọi cho họ giúp bạn. Tôi quen quản lý bên đó.\nW: Tuyệt quá. Tôi muốn nộp nó trước buổi trưa.'),
+  SR(3, 5, 'p3a', '', 'What is the woman waiting for?', ['Sales figures', 'A signed contract', 'A new laptop', 'Approval from her manager'], 'A', ''),
+  SR(3, 6, 'p3a', '', 'What does the man offer to do?', ['Revise the report', 'Cancel the meeting', 'Call the marketing team', 'Order lunch'], 'C', ''),
+  SR(4, 7, 'p4a', 'Attention, all employees. The {{maintenance}} team will be repairing the elevators in the main building this Saturday. Please use the stairs or the elevators in the east wing during that time. We apologize for any inconvenience.', 'What will happen on Saturday?', ['Elevators will be repaired', 'A staff meeting will be held', 'The parking lot will be closed', 'The office will be painted'], 'A', 'Xin chú ý, toàn thể nhân viên. Đội bảo trì sẽ sửa chữa thang máy ở tòa nhà chính vào thứ Bảy này. Vui lòng dùng cầu thang bộ hoặc thang máy ở cánh phía đông trong thời gian đó. Chúng tôi xin lỗi vì sự bất tiện.'),
+  SR(4, 8, 'p4a', '', 'What are listeners asked to do?', ['Park in lot B', 'Use the east wing elevators', 'Work from home', 'Sign a form'], 'B', ''),
+  SR(5, 9, '', '', 'The new manager is responsible ------- supervising the sales team.', ['of', 'for', 'to', 'at'], 'B', 'Quản lý mới chịu trách nhiệm giám sát đội bán hàng.'),
+  SR(5, 10, '', '', 'All employees must ------- their badges at the entrance.', ['display', 'displaying', 'displayed', 'displays'], 'A', 'Tất cả nhân viên phải xuất trình thẻ tại lối vào.'),
+  SR(5, 11, '', '', 'The conference has been ------- until next month because of the weather.', ['postponed', 'postpone', 'postponing', 'postpones'], 'A', 'Hội nghị đã bị hoãn đến tháng sau vì thời tiết.'),
+  SR(6, 12, 'p6a', 'To: All staff\nFrom: Human Resources\nSubject: New Parking Policy\n\nStarting next Monday, employees must register their vehicles with the security office. Registration forms are available (12) ------- the front desk. Employees who do not register by Friday will (13) ------- be able to use the company parking lot.', 'Choose the word for blank (12).', ['at', 'of', 'during', 'between'], 'A', 'Gửi: Toàn thể nhân viên\nTừ: Phòng Nhân sự\nChủ đề: Chính sách đỗ xe mới\n\nBắt đầu từ thứ Hai tới, nhân viên phải đăng ký phương tiện với phòng bảo vệ. Mẫu đăng ký có tại quầy lễ tân. Nhân viên không đăng ký trước thứ Sáu sẽ không thể sử dụng bãi đỗ xe của công ty.'),
+  SR(6, 13, 'p6a', '', 'Choose the word for blank (13).', ['no', 'not', 'none', 'nor'], 'B', ''),
+  SR(7, 14, 'p7a', 'Subject: Delivery Delay\n\nDear Ms. Park,\nThank you for your order #4521. Unfortunately, the shipment of your office chairs has been delayed due to a shortage of materials. The new delivery date is June 12. We will give you a 10% discount on your next order as an apology.\n\nSincerely,\nDaniel Cho\nCustomer Service', 'Why has the delivery been delayed?', ['Bad weather', 'A shortage of materials', 'A wrong address', 'A lack of staff'], 'B', 'Chủ đề: Giao hàng bị trễ\n\nKính gửi cô Park,\nCảm ơn cô đã đặt đơn hàng #4521. Rất tiếc, lô ghế văn phòng của cô bị trễ do thiếu nguyên vật liệu. Ngày giao mới là 12 tháng 6. Chúng tôi sẽ giảm 10% cho đơn hàng tiếp theo của cô để xin lỗi.\n\nTrân trọng,\nDaniel Cho\nChăm sóc khách hàng'),
+  SR(7, 15, 'p7a', '', 'What will Ms. Park receive?', ['A full refund', 'Free chairs', 'A discount on her next order', 'A gift card'], 'C', ''),
+];
+
+const SAMPLE_SET = { id: 'sample', name: 'Đề mẫu mini (Part 1–7)', createdAt: 0, builtin: true, qs: objectsToSets(SAMPLE_EXAM_ROWS).sets[0].qs };
+
+const allExamSets = (app) => [SAMPLE_SET, ...((app.data && app.data.examSets) || [])];
+
+const buildGroups = (qs) => {
+  const sorted = qs.map((q, i) => ({ q, i })).sort((a, b) => a.q.part - b.q.part || (a.q.num || a.i) - (b.q.num || b.i) || a.i - b.i);
+  const map = new Map();
+  sorted.forEach(({ q, i }) => {
+    const key = q.group ? `${q.part}|${q.group}` : `${q.part}|q${i}`;
+    let g = map.get(key);
+    if (!g) {
+      g = { key, part: q.part, audio: '', image: '', text: '', tr: '', qs: [] };
+      map.set(key, g);
+    }
+    if (!g.audio && q.audio) g.audio = q.audio;
+    if (!g.image && q.image) g.image = q.image;
+    if (!g.text && q.text) g.text = q.text;
+    if (!g.tr && q.tr) g.tr = q.tr;
+    g.qs.push(q);
+  });
+  return Array.from(map.values());
+};
+
+const passageOf = (g) => g.text || g.qs.map((q) => q.q).filter(Boolean).join('\n');
+
+const splitSentences = (text) => {
+  const t = String(text || '').trim();
+  if (!t) return [];
+  let lines = t.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+  if (lines.length === 1) lines = (t.match(/[^.?!]+[.?!]+["')\]]*|[^.?!]+$/g) || [t]).map((x) => x.trim()).filter(Boolean);
+  return lines;
+};
+
+const parseLine = (line, part) => {
+  const s = String(line).trim();
+  let m = s.match(/^(Man|Woman|Speaker A|Speaker B|M|W|A|B)\s*[:：]\s*([\s\S]*)$/i);
+  if (m) {
+    const k = m[1].toLowerCase();
+    return { sp: ['w', 'woman', 'b', 'speaker b'].includes(k) ? 'B' : 'A', label: m[1].toUpperCase(), text: m[2] };
+  }
+  m = s.match(/^\(([A-D])\)\s*([\s\S]*)$/i);
+  if (m) return { sp: part === 2 ? 'B' : 'A', label: `(${m[1].toUpperCase()})`, text: m[2] };
+  return { sp: 'A', label: '', text: s };
+};
+
+const autoCloze = (lines, words) => {
+  if (lines.some((l) => /\{\{.+?\}\}/.test(l))) return lines;
+  const used = new Set();
+  let n = 0;
+  let out = lines.map((l) =>
+    l.replace(/[A-Za-z][A-Za-z'-]*/g, (tok) => {
+      if (n < 8 && tok.length > 2 && !used.has(tok.toLowerCase()) && findVocab(tok, words)) {
+        used.add(tok.toLowerCase());
+        n++;
+        return `{{${tok}}}`;
+      }
+      return tok;
+    })
+  );
+  if (n === 0) {
+    const longest = Array.from(new Set(lines.join(' ').match(/[A-Za-z]{7,}/g) || [])).sort((a, b) => b.length - a.length).slice(0, 4);
+    out = lines.map((l) => l.replace(/[A-Za-z]{7,}/g, (tok) => (longest.includes(tok) && !used.has(tok) ? (used.add(tok), `{{${tok}}}`) : tok)));
+  }
+  return out;
+};
+
+const scaleScore = (c, total) => (total ? Math.min(495, Math.max(5, Math.round((5 + (490 * c) / total) / 5) * 5)) : 0);
+
+const downloadSampleCsv = () => {
+  const blob = new Blob([`﻿${toCsv(SAMPLE_EXAM_ROWS)}`], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'mau-de-toeic.csv';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+};
+
+/* ============================== Luyện đề TOEIC: thành phần dùng chung ============================== */
+const SelectableText = ({ app, children, className = '', part = 0 }) => {
+  const ref = useRef(null);
+  const [sel, setSel] = useState(null);
+  const check = () => {
+    try {
+      const s = window.getSelection();
+      if (!s || s.isCollapsed || !ref.current || !ref.current.contains(s.anchorNode)) {
+        setSel(null);
+        return;
+      }
+      const t = s.toString().replace(/\s+/g, ' ').trim();
+      if (!t || t.length > 60) {
+        setSel(null);
+        return;
+      }
+      const r = s.getRangeAt(0).getBoundingClientRect();
+      setSel({ text: t, x: Math.min(Math.max(r.left + r.width / 2, 100), window.innerWidth - 100), y: Math.max(r.top - 8, 8) });
+    } catch (e) {
+      setSel(null);
+    }
+  };
+  const onClick = () => {
+    try {
+      const s = window.getSelection();
+      if (s && s.isCollapsed && s.modify) {
+        s.modify('move', 'backward', 'word');
+        s.modify('extend', 'forward', 'word');
+      }
+    } catch (e) {}
+    check();
+  };
+  const add = () => {
+    if (!sel) return;
+    const full = (ref.current && ref.current.innerText) || '';
+    const sentence = (full.match(/[^.?!\n]+[.?!]*/g) || []).map((x) => x.trim()).find((x) => x.toLowerCase().includes(sel.text.toLowerCase())) || '';
+    const pre = {};
+    if (sentence && sentence.length <= 220) pre.example = sentence;
+    if (part) pre.deck = `TOEIC Part ${part}`;
+    app.openAddWord(sel.text, pre);
+    try {
+      window.getSelection().removeAllRanges();
+    } catch (e) {}
+    setSel(null);
+  };
+  return (
+    <div ref={ref} className={className} onMouseUp={onClick} onTouchEnd={() => setTimeout(check, 50)} onKeyUp={check}>
+      {children}
+      {sel ? (
+        <div style={{ position: 'fixed', left: sel.x, top: sel.y, transform: 'translate(-50%, -100%)' }} className="z-40 rise">
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={add}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold px-3.5 py-2 shadow-xl"
+          >
+            <Icon n="plus" size={16} /> Thêm vào kho từ vựng
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+};
+
+const AudioPane = ({ group, app, autoPlay = false, onEnded, label = 'Phát audio' }) => {
+  const [rate, setRate] = useState(1);
+  const [playing, setPlaying] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const audioRef = useRef(null);
+  const tok = useRef(0);
+  const flip = useRef(Math.random() < 0.5);
+  const lines = useMemo(() => splitSentences(stripBraces(group.text)).map((l) => parseLine(l, group.part)), [group]);
+  const accent = app.data.settings.accent === 'en-GB' ? 'en-GB' : 'en-US';
+  const useTts = !group.audio || failed;
+
+  const stop = () => {
+    tok.current += 1;
+    try {
+      window.speechSynthesis.cancel();
+    } catch (e) {}
+    setPlaying(false);
+    if (audioRef.current) audioRef.current.pause();
+  };
+
+  const playTts = async () => {
+    stop();
+    const my = tok.current;
+    await pause(80);
+    if (tok.current !== my) return;
+    const pair = pickVoicePair(accent, flip.current);
+    setPlaying(true);
+    for (let i = 0; i < lines.length; i++) {
+      if (tok.current !== my) return;
+      await speakOne(lines[i].text, pair[lines[i].sp] || pair.A, rate);
+      await pause(250);
+    }
+    if (tok.current === my) {
+      setPlaying(false);
+      if (onEnded) onEnded();
+    }
+  };
+
+  useEffect(() => {
+    if (autoPlay && useTts && lines.length) {
+      const t = setTimeout(playTts, 350);
+      return () => clearTimeout(t);
+    }
+    return undefined;
+  }, []);
+
+  useEffect(
+    () => () => {
+      tok.current += 1;
+      try {
+        window.speechSynthesis.cancel();
+      } catch (e) {}
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (audioRef.current) audioRef.current.playbackRate = rate;
+  }, [rate]);
+
+  return (
+    <div className="rounded-2xl bg-slate-50 dark:bg-slate-900/60 p-3 space-y-2">
+      {useTts ? (
+        <div className="flex gap-2 items-center flex-wrap">
+          <Btn onClick={playing ? stop : playTts} icon="volume" variant={playing ? 'danger' : 'primary'}>
+            {playing ? 'Dừng' : `${label} (giọng đọc máy)`}
+          </Btn>
+          <span className="text-xs text-slate-500 dark:text-slate-400">{failed ? 'Không tải được MP3, dùng giọng đọc của trình duyệt.' : 'Không có link MP3, dùng giọng đọc của trình duyệt.'}</span>
+        </div>
+      ) : (
+        <audio
+          ref={audioRef}
+          src={group.audio}
+          controls
+          preload="auto"
+          autoPlay={autoPlay}
+          onEnded={onEnded}
+          onError={() => setFailed(true)}
+          onLoadedMetadata={() => {
+            if (audioRef.current) audioRef.current.playbackRate = rate;
+          }}
+          className="w-full"
+        />
+      )}
+      <div className="flex gap-2 flex-wrap items-center">
+        {!useTts ? (
+          <Btn
+            variant="ghost"
+            icon="undo"
+            onClick={() => {
+              if (audioRef.current) audioRef.current.currentTime = Math.max(0, audioRef.current.currentTime - 5);
+            }}
+          >
+            Tua lùi 5s
+          </Btn>
+        ) : null}
+        {[0.8, 1, 1.2].map((r) => (
+          <Chip key={r} active={rate === r} onClick={() => setRate(r)}>
+            {r.toFixed(1)}x
+          </Chip>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+const QuestionBlock = ({ q, num, choice, onChoose, reveal = false, hideOptTexts = false, flagged = false, onFlag, app, selectable = false }) => {
+  const nOpt = q.part === 1 ? 4 : q.part === 2 ? 3 : 4;
+  const letters = ['A', 'B', 'C', 'D'];
+  const body = q.q ? (selectable ? <SelectableText app={app} part={q.part} className="whitespace-pre-wrap">{q.q}</SelectableText> : <span className="whitespace-pre-wrap">{q.q}</span>) : null;
+  return (
+    <div className={`rounded-2xl border p-4 space-y-3 ${reveal && choice !== q.ans ? 'border-rose-300 dark:border-rose-500/50' : 'border-slate-200 dark:border-slate-700'}`}>
+      <div className="flex items-start gap-3">
+        <span className="shrink-0 w-8 h-8 rounded-full bg-teal-600 text-white text-sm font-bold flex items-center justify-center tabular-nums">{num}</span>
+        <div className="flex-1 min-w-0 font-semibold leading-relaxed">{body || <span className="text-slate-400 font-medium">Chọn đáp án đúng</span>}</div>
+        {onFlag ? (
+          <button type="button" onClick={onFlag} aria-label="Cắm cờ xem lại" className={`shrink-0 p-2 rounded-lg ${flagged ? 'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300' : 'text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700'}`}>
+            <Icon n="flag" size={18} />
+          </button>
+        ) : null}
+      </div>
+      <div className="grid gap-2">
+        {letters.slice(0, nOpt).map((L, i) => {
+          let cls = 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-teal-500';
+          if (reveal) {
+            if (i === q.ans) cls = 'border-emerald-500 bg-emerald-50 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-200';
+            else if (i === choice) cls = 'border-rose-500 bg-rose-50 dark:bg-rose-500/15 text-rose-800 dark:text-rose-200';
+            else cls = 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 opacity-60';
+          } else if (choice === i) cls = 'border-teal-500 bg-teal-50 dark:bg-teal-500/15';
+          const text = hideOptTexts && !reveal ? '' : q.opts[i];
+          return (
+            <button key={L} type="button" disabled={reveal && !onChoose} onClick={() => onChoose && !reveal && onChoose(i)} className={`w-full text-left rounded-xl border-2 px-4 py-3 font-semibold transition flex items-start gap-3 ${cls}`}>
+              <span className="shrink-0 font-extrabold">{L}.</span>
+              <span className="flex-1 min-w-0">{text}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
+/* ============================== Luyện đề TOEIC: phòng thi & kết quả ============================== */
+const EXAM_MODES = {
+  part: { label: 'Luyện từng Part', min: 0, parts: [] },
+  listening: { label: 'Chỉ luyện Listening (Part 1–4)', min: 45, parts: [1, 2, 3, 4] },
+  reading: { label: 'Chỉ luyện Reading (Part 5–7)', min: 75, parts: [5, 6, 7] },
+  full: { label: 'Thi thử như thi thật', min: 120, parts: [1, 2, 3, 4, 5, 6, 7] },
+};
+
+const fmtClock = (sec) => {
+  const s = Math.max(0, Math.round(sec));
+  return `${pad(Math.floor(s / 60))}:${pad(s % 60)}`;
+};
+
+const ExamResult = ({ flat, groups, done, mode, setName, onExit, onRetry, app }) => {
+  const [onlyWrong, setOnlyWrong] = useState(true);
+  const ok = (it) => done.answers[it.id] === it.q.ans;
+  const lis = flat.filter((it) => it.q.part <= 4);
+  const rea = flat.filter((it) => it.q.part >= 5);
+  const lc = lis.filter(ok).length;
+  const rc = rea.filter(ok).length;
+  const perPart = [1, 2, 3, 4, 5, 6, 7].map((p) => {
+    const items = flat.filter((it) => it.q.part === p);
+    const c = items.filter(ok).length;
+    return { p, total: items.length, c, pct: items.length ? Math.round((c / items.length) * 100) : null };
+  });
+  const present = perPart.filter((x) => x.total > 0);
+  const weakest = present.length > 1 ? present.reduce((a, b) => (b.pct < a.pct ? b : a)) : null;
+  const lScore = scaleScore(lc, lis.length);
+  const rScore = scaleScore(rc, rea.length);
+  const total = flat.filter(ok).length;
+
+  return (
+    <div className="space-y-5">
+      <div className={`${CARD} p-6 text-center space-y-4 rise`}>
+        <div className="w-16 h-16 mx-auto rounded-full bg-teal-600 text-white flex items-center justify-center">
+          <Icon n="trophy" size={32} />
+        </div>
+        <h2 className="text-2xl font-extrabold">Kết quả: {total} / {flat.length} câu đúng</h2>
+        <p className="text-sm text-slate-500 dark:text-slate-400">{setName} · {EXAM_MODES[mode].label} · Thời gian làm bài {fmtClock(done.elapsed)}</p>
+        <div className="grid sm:grid-cols-3 gap-3 text-left">
+          <div className="rounded-2xl bg-slate-50 dark:bg-slate-900/60 p-4">
+            <p className="text-xs font-semibold text-slate-500">Listening</p>
+            <p className="text-2xl font-extrabold tabular-nums">{lis.length ? `${lc} / ${lis.length}` : '–'}</p>
+            <p className="text-sm text-teal-700 dark:text-teal-300 font-semibold">{lis.length ? `≈ ${lScore} / 495` : 'Chưa làm'}</p>
+          </div>
+          <div className="rounded-2xl bg-slate-50 dark:bg-slate-900/60 p-4">
+            <p className="text-xs font-semibold text-slate-500">Reading</p>
+            <p className="text-2xl font-extrabold tabular-nums">{rea.length ? `${rc} / ${rea.length}` : '–'}</p>
+            <p className="text-sm text-teal-700 dark:text-teal-300 font-semibold">{rea.length ? `≈ ${rScore} / 495` : 'Chưa làm'}</p>
+          </div>
+          <div className="rounded-2xl bg-teal-600 text-white p-4">
+            <p className="text-xs font-semibold opacity-90">Điểm TOEIC ước tính</p>
+            <p className="text-3xl font-extrabold tabular-nums">{(lis.length ? lScore : 0) + (rea.length ? rScore : 0)}</p>
+            <p className="text-xs opacity-90">{lis.length && rea.length ? 'thang 990' : 'chỉ tính phần đã làm'}</p>
+          </div>
+        </div>
+        <p className="text-xs text-slate-500 dark:text-slate-400">Điểm quy đổi chỉ là ước tính theo tỷ lệ đúng (5–495 mỗi kỹ năng), không phải bảng quy đổi chính thức của ETS.</p>
+      </div>
+
+      <div className={`${CARD} p-5 space-y-3`}>
+        <h3 className="font-bold">Tỷ lệ đúng theo từng Part</h3>
+        {perPart.map((x) => (
+          <div key={x.p} className="flex items-center gap-3">
+            <span className="w-14 shrink-0 text-sm font-semibold">Part {x.p}</span>
+            <div className="flex-1 h-3 rounded-full bg-slate-100 dark:bg-slate-700 overflow-hidden">
+              <div className={`h-full rounded-full ${x.pct === null ? '' : x.pct >= 80 ? 'bg-emerald-500' : x.pct >= 50 ? 'bg-amber-500' : 'bg-rose-500'}`} style={{ width: `${x.pct || 0}%` }} />
+            </div>
+            <span className="w-28 shrink-0 text-right text-sm tabular-nums">{x.total ? `${x.c}/${x.total} (${x.pct}%)` : 'Không có'}</span>
+          </div>
+        ))}
+        {weakest ? <p className="rounded-xl bg-amber-50 dark:bg-amber-500/10 text-amber-900 dark:text-amber-200 text-sm p-3">Part yếu nhất của bạn: <b>Part {weakest.p}</b> ({weakest.pct}% đúng). Hãy luyện thêm Part này.</p> : null}
+      </div>
+
+      <div className="flex gap-2 flex-wrap">
+        <Btn onClick={onRetry} icon="refresh">Làm lại</Btn>
+        <Btn variant="ghost" icon="back" onClick={onExit}>Về trang Luyện đề</Btn>
+        <Chip active={onlyWrong} onClick={() => setOnlyWrong(true)}>Chỉ câu sai</Chip>
+        <Chip active={!onlyWrong} onClick={() => setOnlyWrong(false)}>Xem lại tất cả</Chip>
+      </div>
+
+      <div className="space-y-4">
+        {groups.map((g, gi) => {
+          const items = flat.filter((it) => it.gi === gi);
+          if (onlyWrong && items.every(ok)) return null;
+          const lines = splitSentences(stripBraces(g.text));
+          const trLines = splitSentences(g.tr);
+          return (
+            <div key={g.key} className={`${CARD} p-5 space-y-3`}>
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Part {g.part} · câu {items.map((it) => it.q.num || it.id + 1).join(', ')}</p>
+              {g.image ? <img src={g.image} alt="Hình minh họa" className="max-h-60 rounded-xl object-contain" /> : null}
+              {g.text ? (
+                <div className="rounded-xl bg-slate-50 dark:bg-slate-900/60 p-3 text-sm space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold">{g.part <= 4 ? 'Lời thoại (transcript)' : 'Đoạn văn'}</span>
+                    <button type="button" aria-label="Nghe" onClick={() => app.speak(stripBraces(g.text).replace(/^\s*(M|W|Man|Woman)\s*:/gim, ''))} className="p-2 rounded-full bg-teal-50 dark:bg-teal-500/15 text-teal-700 dark:text-teal-200">
+                      <Icon n="volume" size={16} />
+                    </button>
+                  </div>
+                  <SelectableText app={app} part={g.part} className="whitespace-pre-wrap leading-relaxed">{stripBraces(g.text)}</SelectableText>
+                  {g.tr ? <p className="whitespace-pre-wrap italic text-slate-600 dark:text-slate-300 border-t border-slate-200 dark:border-slate-700 pt-2">{trLines.length ? g.tr : ''}</p> : null}
+                </div>
+              ) : g.tr ? (
+                <p className="rounded-xl bg-slate-50 dark:bg-slate-900/60 p-3 text-sm italic text-slate-600 dark:text-slate-300">{g.tr}</p>
+              ) : null}
+              {items.map((it) => (
+                <QuestionBlock key={it.id} q={it.q} num={it.q.num || it.id + 1} choice={done.answers[it.id]} reveal app={app} selectable />
+              ))}
+              {lines.length === 0 ? null : null}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
+const ExamRunner = ({ set, mode, part, instant, app, onExit, onRetry }) => {
+  const groups = useMemo(() => {
+    const parts = mode === 'part' ? [part] : EXAM_MODES[mode].parts;
+    return buildGroups(set.qs).filter((g) => parts.includes(g.part));
+  }, [set, mode, part]);
+  const flat = useMemo(() => {
+    const arr = [];
+    groups.forEach((g, gi) => g.qs.forEach((q) => arr.push({ q, gi, id: arr.length })));
+    return arr;
+  }, [groups]);
+  const limit = EXAM_MODES[mode].min * 60;
+  const [gi, setGi] = useState(0);
+  const [answers, setAnswers] = useState({});
+  const [flags, setFlags] = useState({});
+  const [done, setDone] = useState(null);
+  const [now, setNow] = useState(Date.now());
+  const [autoNext, setAutoNext] = useState(true);
+  const start = useRef(Date.now());
+  const nextTimer = useRef(null);
+  const g = groups[gi];
+
+  useEffect(() => {
+    if (done) return undefined;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [done]);
+
+  useEffect(() => () => clearTimeout(nextTimer.current), []);
+  useEffect(() => {
+    clearTimeout(nextTimer.current);
+    window.scrollTo && window.scrollTo(0, 0);
+  }, [gi]);
+
+  const elapsed = (now - start.current) / 1000;
+  const remain = limit ? limit - elapsed : null;
+
+  const submit = () => {
+    if (done) return;
+    clearTimeout(nextTimer.current);
+    try {
+      window.speechSynthesis.cancel();
+    } catch (e) {}
+    const correct = flat.filter((it) => answers[it.id] === it.q.ans).length;
+    setDone({ answers, flags, elapsed: Math.round((Date.now() - start.current) / 1000) });
+    app.addPoints(correct);
+    app.markStudied();
+  };
+
+  useEffect(() => {
+    if (!done && remain !== null && remain <= 0) submit();
+  });
+
+  const confirmSubmit = () => {
+    const left = flat.filter((it) => answers[it.id] === undefined).length;
+    if (left > 0) app.askConfirm(`Còn ${left} câu chưa làm. Bạn vẫn muốn nộp bài?`, submit);
+    else submit();
+  };
+
+  const onAudioEnded = () => {
+    if (!autoNext || mode === 'part' || gi >= groups.length - 1) return;
+    clearTimeout(nextTimer.current);
+    nextTimer.current = setTimeout(() => setGi((x) => Math.min(x + 1, groups.length - 1)), 5000);
+  };
+
+  if (!groups.length) {
+    return (
+      <div className="space-y-4">
+        <Empty icon="book" title="Bộ đề chưa có câu hỏi phù hợp" text="Hãy chọn Part khác hoặc import file CSV có đủ các Part." />
+        <Btn variant="ghost" icon="back" onClick={onExit}>Quay lại</Btn>
+      </div>
+    );
+  }
+
+  if (done) return <ExamResult flat={flat} groups={groups} done={done} mode={mode} setName={set.name} onExit={onExit} onRetry={onRetry} app={app} />;
+
+  const isListening = g.part <= 4;
+  const items = flat.filter((it) => it.gi === gi);
+  const answeredCount = Object.keys(answers).length;
+  const anyShown = instant && mode === 'part' && items.some((it) => answers[it.id] !== undefined);
+  const hasLeft = !isListening && (g.text || g.image);
+  const choose = (id, i) => setAnswers((a) => ({ ...a, [id]: i }));
+  const flag = (id) => setFlags((f) => ({ ...f, [id]: !f[id] }));
+
+  const questions = (
+    <div className="space-y-3">
+      {items.map((it) => (
+        <QuestionBlock
+          key={it.id}
+          q={it.q}
+          num={it.q.num || it.id + 1}
+          choice={answers[it.id]}
+          onChoose={(i) => choose(it.id, i)}
+          reveal={instant && mode === 'part' && answers[it.id] !== undefined}
+          hideOptTexts={isListening && g.part <= 2}
+          flagged={!!flags[it.id]}
+          onFlag={() => flag(it.id)}
+          app={app}
+          selectable={!isListening}
+        />
+      ))}
+    </div>
+  );
+
+  return (
+    <div className="space-y-4">
+      <div className={`${CARD} p-4 flex items-center gap-3 flex-wrap`}>
+        <button type="button" onClick={() => app.askConfirm('Thoát khỏi bài làm? Kết quả chưa nộp sẽ bị mất.', onExit)} className="p-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700" aria-label="Thoát">
+          <Icon n="back" size={20} />
+        </button>
+        <div className="flex-1 min-w-0">
+          <p className="font-bold truncate">{set.name}</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">{EXAM_MODES[mode].label}{mode === 'part' ? ` ${part}` : ''} · Đã làm {answeredCount}/{flat.length}</p>
+        </div>
+        <span className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 font-bold tabular-nums ${remain !== null && remain < 300 ? 'bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300' : 'bg-slate-100 dark:bg-slate-700'}`}>
+          <Icon n="clock" size={16} /> {remain !== null ? fmtClock(remain) : fmtClock(elapsed)}
+        </span>
+        <Btn onClick={confirmSubmit} icon="check">Nộp bài</Btn>
+      </div>
+
+      <div className={`${CARD} p-4`}>
+        <div className="flex flex-wrap gap-1.5">
+          {flat.map((it) => {
+            const cur = it.gi === gi;
+            const cls = flags[it.id] ? 'bg-amber-400 text-white' : answers[it.id] !== undefined ? 'bg-teal-600 text-white' : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-200';
+            return (
+              <button key={it.id} type="button" onClick={() => setGi(it.gi)} aria-label={`Câu ${it.q.num || it.id + 1}`} className={`w-9 h-9 rounded-lg text-xs font-bold tabular-nums ${cls} ${cur ? 'ring-2 ring-offset-2 ring-teal-500 ring-offset-white dark:ring-offset-slate-800' : ''}`}>
+                {it.q.num || it.id + 1}
+              </button>
+            );
+          })}
+        </div>
+        <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">Xanh: đã làm · Vàng: cắm cờ xem lại · Xám: chưa làm</p>
+      </div>
+
+      {isListening && mode !== 'part' ? (
+        <label className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
+          <input type="checkbox" checked={autoNext} onChange={(e) => setAutoNext(e.target.checked)} /> Tự chuyển sang nhóm câu sau khi audio kết thúc (5 giây)
+        </label>
+      ) : null}
+
+      <div className={`${CARD} p-5 space-y-4`}>
+        <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Part {g.part} · nhóm {gi + 1}/{groups.length}</p>
+        {isListening ? (
+          <>
+            <AudioPane key={g.key} group={g} app={app} autoPlay={mode !== 'part'} onEnded={onAudioEnded} />
+            {g.image ? <img src={g.image} alt="Hình minh họa" className="max-h-72 rounded-xl object-contain mx-auto" /> : null}
+            {questions}
+            {anyShown && g.text ? (
+              <div className="rounded-xl bg-slate-50 dark:bg-slate-900/60 p-3 text-sm space-y-2 rise">
+                <SelectableText app={app} part={g.part} className="whitespace-pre-wrap">{stripBraces(g.text)}</SelectableText>
+                {g.tr ? <p className="whitespace-pre-wrap italic text-slate-600 dark:text-slate-300">{g.tr}</p> : null}
+              </div>
+            ) : null}
+          </>
+        ) : (
+          <div className={hasLeft ? 'grid lg:grid-cols-2 gap-5 items-start' : ''}>
+            {hasLeft ? (
+              <div className="lg:sticky lg:top-2 lg:max-h-[78vh] lg:overflow-y-auto rounded-2xl bg-slate-50 dark:bg-slate-900/60 p-4 space-y-3">
+                {g.image ? <img src={g.image} alt="Hình minh họa" className="max-w-full rounded-xl" /> : null}
+                {g.text ? <SelectableText app={app} part={g.part} className="whitespace-pre-wrap leading-relaxed text-[15px]">{g.text}</SelectableText> : null}
+              </div>
+            ) : null}
+            <div className="space-y-3">
+              {questions}
+              {anyShown && g.tr ? <p className="rounded-xl bg-slate-50 dark:bg-slate-900/60 p-3 text-sm italic text-slate-600 dark:text-slate-300 whitespace-pre-wrap rise">{g.tr}</p> : null}
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="flex items-center justify-between gap-2">
+        <Btn variant="ghost" icon="chevronLeft" onClick={() => setGi((x) => Math.max(0, x - 1))} disabled={gi === 0}>Nhóm trước</Btn>
+        {gi >= groups.length - 1 ? (
+          <Btn onClick={confirmSubmit} icon="check">Nộp bài</Btn>
+        ) : (
+          <Btn onClick={() => setGi((x) => Math.min(groups.length - 1, x + 1))}>
+            Nhóm sau <Icon n="chevronRight" size={18} />
+          </Btn>
+        )}
+      </div>
+    </div>
+  );
+};
+
+/* ============================== Nghe đục lỗ TOEIC từ bộ đề ETS: 4 bước ============================== */
+const ClozeSteps = ({ group, app }) => {
+  const raw = useMemo(() => splitSentences(group.text), [group]);
+  const lines = useMemo(() => autoCloze(raw, app.words).map((l) => parseLine(l, group.part)), [raw, group, app.words]);
+  const parsed = useMemo(() => {
+    const blanks = [];
+    const segs = lines.map((l) => {
+      const out = [];
+      const re = /\{\{(.+?)\}\}/g;
+      let last = 0;
+      let m = re.exec(l.text);
+      while (m) {
+        if (m.index > last) out.push({ t: 'text', s: l.text.slice(last, m.index) });
+        const b = { t: 'blank', bi: blanks.length, answer: m[1].trim() };
+        blanks.push(b);
+        out.push(b);
+        last = m.index + m[0].length;
+        m = re.exec(l.text);
+      }
+      if (last < l.text.length) out.push({ t: 'text', s: l.text.slice(last) });
+      return out;
+    });
+    return { segs, blanks };
+  }, [lines]);
+  const [vals, setVals] = useState([]);
+  const [checked, setChecked] = useState(false);
+  const [res, setRes] = useState([]);
+  const [shadow, setShadow] = useState({ idx: -1, round: 0 });
+  const refs = useRef([]);
+  const tok = useRef(0);
+  const scored = useRef(false);
+  const accent = app.data.settings.accent === 'en-GB' ? 'en-GB' : 'en-US';
+
+  useEffect(
+    () => () => {
+      tok.current += 1;
+      try {
+        window.speechSynthesis.cancel();
+      } catch (e) {}
+    },
+    []
+  );
+
+  const stopAll = () => {
+    tok.current += 1;
+    try {
+      window.speechSynthesis.cancel();
+    } catch (e) {}
+    setShadow({ idx: -1, round: 0 });
+  };
+
+  const playLine = async (i, rate = 1) => {
+    stopAll();
+    const my = tok.current;
+    await pause(60);
+    if (tok.current !== my) return;
+    const pair = pickVoicePair(accent, false);
+    await speakOne(stripBraces(lines[i].text), pair[lines[i].sp] || pair.A, rate);
+  };
+
+  const shadowLine = async (i) => {
+    stopAll();
+    const my = tok.current;
+    await pause(60);
+    const pair = pickVoicePair(accent, false);
+    const text = stripBraces(lines[i].text);
+    for (let r = 1; r <= 3; r++) {
+      if (tok.current !== my) return;
+      setShadow({ idx: i, round: r });
+      await speakOne(text, pair[lines[i].sp] || pair.A, 0.9);
+      await pause(Math.max(1800, text.length * 75));
+    }
+    if (tok.current === my) setShadow({ idx: -1, round: 0 });
+  };
+
+  const check = () => {
+    if (checked) return;
+    setRes(parsed.blanks.map((b, i) => normAns(vals[i] || '') === normAns(b.answer)));
+    setChecked(true);
+    if (!scored.current) {
+      scored.current = true;
+      app.addPoints(8);
+      app.markStudied();
+    }
+  };
+
+  const onKey = (e, bi) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (bi + 1 < parsed.blanks.length && refs.current[bi + 1]) refs.current[bi + 1].focus();
+      else check();
+    }
+  };
+
+  const okCount = res.filter(Boolean).length;
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-slate-600 dark:text-slate-300">Nghe lại từng câu và điền từ còn thiếu. Nút “Shadowing” đọc câu 3 lần, mỗi lần dừng một nhịp để bạn nhại theo thành tiếng.</p>
+      <div className="space-y-3">
+        {parsed.segs.map((segs, li) => (
+          <div key={li} className={`rounded-2xl px-4 py-3 ${lines[li].sp === 'B' ? 'bg-slate-100 dark:bg-slate-700' : 'bg-teal-50 dark:bg-teal-500/10'} ${shadow.idx === li ? 'ring-2 ring-teal-500' : ''}`}>
+            <div className="flex items-start gap-2.5">
+              {lines[li].label ? <span className="mt-1.5 min-w-[1.5rem] shrink-0 text-xs font-bold text-teal-700 dark:text-teal-300">{lines[li].label}</span> : null}
+              <p className="leading-[2.7rem] min-w-0 flex-1">
+                {segs.map((sg, k) => {
+                  if (sg.t === 'text') return <span key={k}>{sg.s}</span>;
+                  const ok = res[sg.bi];
+                  const cls = !checked ? 'border-slate-300 dark:border-slate-600 focus:border-teal-500' : ok ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-200' : 'border-rose-500 bg-rose-50 dark:bg-rose-500/15 text-rose-800 dark:text-rose-200';
+                  return (
+                    <span key={k} className="whitespace-nowrap">
+                      <input
+                        aria-label={`Ô trống ${sg.bi + 1}`}
+                        ref={(el) => {
+                          refs.current[sg.bi] = el;
+                        }}
+                        className={`inline-block mx-1 rounded-lg border-2 bg-white dark:bg-slate-900 px-2 py-0.5 text-center font-semibold outline-none ${cls}`}
+                        style={{ width: `${Math.max(sg.answer.length, 3) + 2}ch` }}
+                        value={vals[sg.bi] || ''}
+                        disabled={checked}
+                        onChange={(e) => setVals((p) => { const n = [...p]; n[sg.bi] = e.target.value; return n; })}
+                        onKeyDown={(e) => onKey(e, sg.bi)}
+                        autoComplete="off"
+                        autoCapitalize="off"
+                        spellCheck={false}
+                      />
+                      {checked && !ok ? <span className="text-xs font-bold text-emerald-700 dark:text-emerald-300 mr-1">({sg.answer})</span> : null}
+                    </span>
+                  );
+                })}
+              </p>
+              <div className="flex flex-col gap-1 shrink-0">
+                <button type="button" aria-label="Nghe câu này" onClick={() => playLine(li, 1)} className="w-8 h-8 rounded-full bg-white/70 dark:bg-slate-900/50 text-teal-700 dark:text-teal-200 flex items-center justify-center">
+                  <Icon n="volume" size={16} />
+                </button>
+                <button type="button" aria-label="Shadowing câu này" onClick={() => (shadow.idx === li ? stopAll() : shadowLine(li))} className={`w-8 h-8 rounded-full flex items-center justify-center ${shadow.idx === li ? 'bg-rose-600 text-white' : 'bg-white/70 dark:bg-slate-900/50 text-teal-700 dark:text-teal-200'}`}>
+                  <Icon n={shadow.idx === li ? 'x' : 'refresh'} size={16} />
+                </button>
+              </div>
+            </div>
+            {shadow.idx === li ? <p className="mt-1 text-xs font-semibold text-teal-700 dark:text-teal-300">Shadowing lần {shadow.round}/3: nghe rồi nhại theo thành tiếng.</p> : null}
+          </div>
+        ))}
+      </div>
+      <div className="flex gap-2 flex-wrap">
+        {!checked ? <Btn onClick={check} icon="check">Kiểm tra đáp án</Btn> : <Btn variant="ghost" icon="undo" onClick={() => { setChecked(false); setRes([]); setVals([]); }}>Làm lại</Btn>}
+        {!checked ? <Btn variant="soft" icon="bulb" onClick={() => setVals(parsed.blanks.map((b, i) => (vals[i] && vals[i].trim() ? vals[i] : b.answer.charAt(0))))}>Gợi ý chữ cái đầu</Btn> : null}
+      </div>
+      {checked ? <p className="rounded-xl bg-emerald-50 dark:bg-emerald-500/10 text-emerald-800 dark:text-emerald-200 text-sm font-semibold p-3">Đúng {okCount} / {parsed.blanks.length} ô. Đã cộng 8 điểm.</p> : null}
+    </div>
+  );
+};
+
+const TranslateLines = ({ group, app }) => {
+  const lines = useMemo(() => splitSentences(group.text).map((l) => parseLine(l, group.part)), [group]);
+  const ref = useMemo(() => splitSentences(group.tr), [group]);
+  const perLine = ref.length === lines.length;
+  const [vals, setVals] = useState([]);
+  const [shown, setShown] = useState(false);
+  const scored = useRef(false);
+  const compare = () => {
+    setShown(true);
+    if (!scored.current) {
+      scored.current = true;
+      app.addPoints(5);
+      app.markStudied();
+    }
+  };
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-slate-600 dark:text-slate-300">Dịch hiểu từng câu sang tiếng Việt tự nhiên. Bôi đen từ lạ để thêm vào kho từ vựng.</p>
+      {lines.map((l, i) => (
+        <div key={i} className="rounded-2xl border border-slate-200 dark:border-slate-700 p-3 space-y-2">
+          <div className="flex items-start gap-2">
+            <span className="shrink-0 w-6 h-6 rounded-full bg-teal-600 text-white text-xs font-bold flex items-center justify-center">{i + 1}</span>
+            <SelectableText app={app} part={group.part} className="flex-1 font-semibold">{`${l.label ? `${l.label} ` : ''}${stripBraces(l.text)}`}</SelectableText>
+            <SpeakBtn app={app} text={stripBraces(l.text)} className="!w-8 !h-8" size={16} />
+          </div>
+          <textarea className={`${INPUT} min-h-16`} value={vals[i] || ''} onChange={(e) => setVals((p) => { const n = [...p]; n[i] = e.target.value; return n; })} placeholder="Bản dịch của bạn…" disabled={shown} />
+          {shown ? (
+            <div className="grid sm:grid-cols-2 gap-2 text-sm rise">
+              <p className="rounded-xl bg-slate-50 dark:bg-slate-900/60 p-2.5 whitespace-pre-wrap">{vals[i] || '(chưa nhập)'}</p>
+              <p className="rounded-xl bg-emerald-50 dark:bg-emerald-500/10 p-2.5 whitespace-pre-wrap">{perLine ? ref[i] : i === 0 ? group.tr || 'Bộ đề chưa có bản dịch tham khảo.' : '(xem bản dịch ở câu 1)'}</p>
+            </div>
+          ) : null}
+        </div>
+      ))}
+      <div className="flex gap-2 flex-wrap">
+        {!shown ? <Btn onClick={compare} icon="check">Đối chiếu bản dịch</Btn> : <Btn variant="ghost" icon="undo" onClick={() => { setShown(false); setVals([]); }}>Dịch lại</Btn>}
+      </div>
+    </div>
+  );
+};
+
+const EtsSteps = ({ group, app }) => {
+  const [step, setStep] = useState(1);
+  const [choices, setChoices] = useState({});
+  const [submitted, setSubmitted] = useState(false);
+  const scored = useRef(false);
+  const correct = group.qs.filter((q, i) => choices[i] === q.ans).length;
+  const goStep = (n) => {
+    if (n >= 2 && !submitted) {
+      setSubmitted(true);
+      if (!scored.current) {
+        scored.current = true;
+        app.addPoints(correct * 2 || 1);
+        app.markStudied();
+      }
+    }
+    setStep(n);
+  };
+  const submitNow = () => {
+    const c = group.qs.filter((q, i) => choices[i] === q.ans).length;
+    setSubmitted(true);
+    if (!scored.current) {
+      scored.current = true;
+      app.addPoints(c * 2 || 1);
+      app.markStudied();
+    }
+    setStep(2);
+  };
+  const names = ['Nghe & chọn đáp án', 'Chấm điểm & đối chiếu', 'Nghe đục lỗ & Shadowing', 'Luyện dịch câu thoại'];
+  const trLines = splitSentences(group.tr);
+  return (
+    <div className={`${CARD} p-5 space-y-4`}>
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        {names.map((n, i) => (
+          <button key={n} type="button" onClick={() => goStep(i + 1)} className={`rounded-xl px-2 py-2 text-xs font-semibold text-left border-2 ${step === i + 1 ? 'border-teal-500 bg-teal-50 dark:bg-teal-500/15' : step > i + 1 ? 'border-emerald-300 dark:border-emerald-500/40' : 'border-slate-200 dark:border-slate-700'}`}>
+            <span className="block text-[10px] uppercase tracking-wider text-slate-400">Bước {i + 1}</span>
+            {n}
+          </button>
+        ))}
+      </div>
+      <div className="h-2 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+        <div className="h-full bg-teal-600 transition-all" style={{ width: `${(step / 4) * 100}%` }} />
+      </div>
+
+      {step === 1 ? (
+        <div className="space-y-3">
+          <AudioPane key={group.key} group={group} app={app} />
+          {group.image ? <img src={group.image} alt="Hình minh họa" className="max-h-72 rounded-xl object-contain mx-auto" /> : null}
+          {group.qs.map((q, i) => (
+            <QuestionBlock key={i} q={q} num={q.num || i + 1} choice={choices[i]} onChoose={(k) => setChoices((c) => ({ ...c, [i]: k }))} hideOptTexts={group.part <= 2} app={app} />
+          ))}
+          <Btn onClick={submitNow} icon="check">Nộp & xem kết quả</Btn>
+        </div>
+      ) : null}
+
+      {step === 2 ? (
+        <div className="space-y-3">
+          <p className="rounded-xl bg-teal-50 dark:bg-teal-500/10 text-teal-900 dark:text-teal-100 font-bold p-3">{correct}/{group.qs.length} câu đúng</p>
+          {group.qs.map((q, i) => (
+            <QuestionBlock key={i} q={q} num={q.num || i + 1} choice={choices[i]} reveal app={app} />
+          ))}
+          <div className="rounded-xl bg-slate-50 dark:bg-slate-900/60 p-3 text-sm space-y-2">
+            <p className="font-semibold">Lời thoại (transcript)</p>
+            <SelectableText app={app} part={group.part} className="whitespace-pre-wrap leading-relaxed">{stripBraces(group.text) || '(Bộ đề chưa có transcript)'}</SelectableText>
+            {group.tr ? <p className="whitespace-pre-wrap italic text-slate-600 dark:text-slate-300 border-t border-slate-200 dark:border-slate-700 pt-2">{trLines.length ? group.tr : ''}</p> : null}
+          </div>
+          <Btn onClick={() => setStep(3)}>Sang bước 3 <Icon n="chevronRight" size={18} /></Btn>
+        </div>
+      ) : null}
+
+      {step === 3 ? (group.text ? <ClozeSteps group={group} app={app} /> : <p className="text-sm text-slate-500">Bài này chưa có transcript để đục lỗ.</p>) : null}
+      {step === 4 ? (group.text ? <TranslateLines group={group} app={app} /> : <p className="text-sm text-slate-500">Bài này chưa có transcript để dịch.</p>) : null}
+    </div>
+  );
+};
+
+const EtsListenPractice = ({ app }) => {
+  const sets = allExamSets(app);
+  const [setId, setSetId] = useState('sample');
+  const [part, setPart] = useState(3);
+  const [gk, setGk] = useState('');
+  const set = sets.find((s) => s.id === setId) || sets[0];
+  const groups = useMemo(() => buildGroups(set.qs).filter((g) => g.part === part), [set, part]);
+  const g = groups.find((x) => x.key === gk) || groups[0];
+  return (
+    <div className="max-w-2xl mx-auto space-y-4">
+      <div className={`${CARD} p-5 space-y-3`}>
+        <div className="grid sm:grid-cols-2 gap-3">
+          <Field label="Bộ đề">
+            <select className={INPUT} value={set.id} onChange={(e) => { setSetId(e.target.value); setGk(''); }}>
+              {sets.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </select>
+          </Field>
+          <Field label="Bài nghe">
+            <select className={INPUT} value={g ? g.key : ''} onChange={(e) => setGk(e.target.value)} disabled={!groups.length}>
+              {groups.map((x, i) => <option key={x.key} value={x.key}>{`Bài ${i + 1} · câu ${x.qs.map((q) => q.num || '?').join(', ')}`}</option>)}
+            </select>
+          </Field>
+        </div>
+        <div className="flex gap-2 flex-wrap">
+          {[1, 2, 3, 4].map((p) => <Chip key={p} active={part === p} onClick={() => { setPart(p); setGk(''); }}>Part {p}</Chip>)}
+        </div>
+      </div>
+      {g ? <EtsSteps key={`${set.id}-${g.key}`} group={g} app={app} /> : <Empty icon="headphones" title="Chưa có bài nghe" text={`Bộ đề này chưa có câu hỏi Part ${part}. Hãy chọn Part khác hoặc import file CSV.`} />}
+    </div>
+  );
+};
+
+const ToeicHub = ({ list, app }) => {
+  const [source, setSource] = useState('ai');
+  return (
+    <div className="space-y-4">
+      <div className="max-w-2xl mx-auto flex gap-2 flex-wrap items-center">
+        <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Nguồn bài nghe:</span>
+        <Chip active={source === 'ai'} onClick={() => setSource('ai')}>Tạo bằng AI</Chip>
+        <Chip active={source === 'ets'} onClick={() => setSource('ets')}>Từ bộ đề ETS (4 bước)</Chip>
+      </div>
+      {source === 'ai' ? <ToeicListen list={list} app={app} /> : <EtsListenPractice app={app} />}
+    </div>
+  );
+};
+
+/* ============================== Dịch hiểu đoạn Reading từ bộ đề ETS ============================== */
+const buildComprehensionPrompt = (passage, ref, user) =>
+  `You are a friendly TOEIC reading teacher. A Vietnamese student wrote a natural "comprehension translation" (not word-for-word) of an English passage. Judge mainly whether the MAIN IDEAS and key details are correct; accept natural, free wording.
+English passage: ${passage}
+Reference translation: ${ref || '(none)'}
+Student's translation: ${user || '(chưa nhập)'}
+Rules:
+- Score 0 to 10 (one decimal allowed). Write all feedback in Vietnamese.
+- Return ONLY valid JSON, with no markdown, in this format:
+{"score":7.5,"summary":"short comment on the main ideas","errors":[{"source":"English phrase","user":"what the student wrote","issue":"what was misunderstood","better":"a better rendering"}],"tips":"short advice"}`;
+
+const GradeBox = ({ grade }) => (
+  <div className="space-y-3 rise">
+    <div className="flex items-center gap-4 rounded-2xl bg-slate-50 dark:bg-slate-900/60 p-4">
+      <div className={`w-16 h-16 shrink-0 rounded-full text-white flex flex-col items-center justify-center ${grade.score >= 8 ? 'bg-emerald-600' : grade.score >= 5 ? 'bg-amber-500' : 'bg-rose-600'}`}>
+        <span className="text-2xl font-extrabold leading-none tabular-nums">{Number.isInteger(grade.score) ? grade.score : grade.score.toFixed(1)}</span>
+        <span className="text-[10px] font-semibold opacity-90">/ 10</span>
+      </div>
+      <p className="text-sm">{grade.summary || 'Đã nhận xét xong.'}</p>
+    </div>
+    {grade.errors.map((e, k) => (
+      <div key={k} className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 text-sm space-y-1">
+        {e.source ? <p className="text-slate-500 dark:text-slate-400">Câu gốc: <span className="italic">{e.source}</span></p> : null}
+        {e.user ? <p>Bạn dịch: <span className="text-rose-700 dark:text-rose-300">{e.user}</span></p> : null}
+        {e.issue ? <p>{e.issue}</p> : null}
+        {e.better ? <p>Nên hiểu: <span className="font-semibold text-emerald-700 dark:text-emerald-300">{e.better}</span></p> : null}
+      </div>
+    ))}
+    {grade.tips ? <div className="rounded-xl bg-teal-50 dark:bg-teal-500/10 text-teal-900 dark:text-teal-100 text-sm p-3"><span className="font-bold">Lời khuyên: </span>{grade.tips}</div> : null}
+  </div>
+);
+
+const EtsParaWork = ({ g, app }) => {
+  const passage = passageOf(g);
+  const sents = useMemo(() => splitSentences(passage), [passage]);
+  const ref = useMemo(() => splitSentences(g.tr), [g]);
+  const perLine = ref.length === sents.length && ref.length > 0;
+  const [vals, setVals] = useState([]);
+  const [done, setDone] = useState(false);
+  const [prov, setProv] = useState(null);
+  const provider = prov || (app.sampleInfo.ok ? 'claude' : 'gemini');
+  const [grading, setGrading] = useState(false);
+  const [grade, setGrade] = useState(null);
+  const [err, setErr] = useState('');
+  const scored = useRef(false);
+  const userText = sents.map((_, i) => `${i + 1}. ${vals[i] || ''}`).join('\n');
+  const award = (n) => {
+    if (scored.current) return;
+    scored.current = true;
+    app.addPoints(n);
+    app.markStudied();
+  };
+  const ask = async () => {
+    setErr('');
+    setGrading(true);
+    try {
+      const text = await aiText(app, provider, buildComprehensionPrompt(passage, g.tr, userText), 0.3);
+      const gr = normalizeGrade(extractJson(text));
+      setGrade(gr);
+      setDone(true);
+      award(Math.max(1, Math.round(gr.score)));
+    } catch (e) {
+      setErr(e && e.message ? e.message : 'Không nhận xét được.');
+    } finally {
+      setGrading(false);
+    }
+  };
+  return (
+    <div className={`${CARD} p-5 space-y-4`}>
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <h3 className="font-bold">Part {g.part} · {sents.length} câu</h3>
+        <Btn variant="soft" icon="volume" onClick={() => app.speak(passage)}>Nghe cả đoạn</Btn>
+      </div>
+      {g.image ? <img src={g.image} alt="Hình minh họa" className="max-h-60 rounded-xl object-contain" /> : null}
+      <p className="text-xs text-slate-500 dark:text-slate-400">Bôi đen hoặc bấm vào một từ để hiện nút “Thêm vào kho từ vựng”.</p>
+      <div className="space-y-3">
+        {sents.map((s, i) => (
+          <div key={i} className="rounded-2xl border border-slate-200 dark:border-slate-700 p-3 space-y-2">
+            <div className="flex items-start gap-2">
+              <span className="shrink-0 w-6 h-6 rounded-full bg-teal-600 text-white text-xs font-bold flex items-center justify-center">{i + 1}</span>
+              <SelectableText app={app} part={g.part} className="flex-1 leading-relaxed">{s}</SelectableText>
+            </div>
+            <textarea className={`${INPUT} min-h-16`} value={vals[i] || ''} onChange={(e) => setVals((p) => { const n = [...p]; n[i] = e.target.value; return n; })} placeholder="Dịch hiểu tự nhiên sang tiếng Việt…" disabled={done} />
+            {done && perLine ? (
+              <div className="grid sm:grid-cols-2 gap-2 text-sm rise">
+                <p className="rounded-xl bg-slate-50 dark:bg-slate-900/60 p-2.5 whitespace-pre-wrap">{vals[i] || '(chưa nhập)'}</p>
+                <p className="rounded-xl bg-emerald-50 dark:bg-emerald-500/10 p-2.5 whitespace-pre-wrap">{ref[i]}</p>
+              </div>
+            ) : null}
+          </div>
+        ))}
+      </div>
+      {done && !perLine ? (
+        <div className="grid sm:grid-cols-2 gap-3 rise">
+          <div className="rounded-xl bg-slate-50 dark:bg-slate-900/60 p-3 text-sm"><p className="text-xs font-semibold text-slate-500 mb-1">Bản dịch của bạn</p><p className="whitespace-pre-wrap">{userText}</p></div>
+          <div className="rounded-xl bg-emerald-50 dark:bg-emerald-500/10 p-3 text-sm"><p className="text-xs font-semibold text-emerald-700 dark:text-emerald-300 mb-1">Bản dịch tham khảo</p><p className="whitespace-pre-wrap">{g.tr || 'Bộ đề chưa có bản dịch tham khảo.'}</p></div>
+        </div>
+      ) : null}
+      <div className="flex gap-2 flex-wrap">
+        {!done ? <Btn onClick={() => { setDone(true); award(5); }} icon="check">Hoàn thành & Đối chiếu</Btn> : <Btn variant="ghost" icon="undo" onClick={() => { setDone(false); setGrade(null); setVals([]); scored.current = false; }}>Dịch lại</Btn>}
+      </div>
+      <div className="space-y-3 border-t border-slate-200 dark:border-slate-700 pt-4">
+        <AiSource app={app} provider={provider} setProvider={setProv} keyId="ets-para-key" />
+        <Btn variant="soft" icon="sparkles" onClick={ask} disabled={grading}>{grading ? 'Đang nhận xét…' : 'Nhờ AI nhận xét ý chính'}</Btn>
+        {err ? <div className="rounded-xl bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-300 text-sm p-3">{err}</div> : null}
+        <PasteFallback
+          app={app}
+          prompt={buildComprehensionPrompt(passage, g.tr, userText)}
+          textId="ets-para-paste"
+          label="Dán JSON nhận xét dự phòng (không cần API Key)"
+          onText={(t) => {
+            const gr = normalizeGrade(extractJson(t));
+            setGrade(gr);
+            setDone(true);
+            award(Math.max(1, Math.round(gr.score)));
+          }}
+        />
+        {grade ? <GradeBox grade={grade} /> : null}
+      </div>
+    </div>
+  );
+};
+
+const EtsParagraph = ({ app }) => {
+  const sets = allExamSets(app);
+  const [setId, setSetId] = useState('sample');
+  const [part, setPart] = useState(7);
+  const [gk, setGk] = useState('');
+  const set = sets.find((s) => s.id === setId) || sets[0];
+  const groups = useMemo(() => buildGroups(set.qs).filter((x) => x.part === part), [set, part]);
+  const g = groups.find((x) => x.key === gk) || groups[0];
+  return (
+    <div className="max-w-2xl mx-auto space-y-4">
+      <div className={`${CARD} p-5 space-y-3`}>
+        <div className="grid sm:grid-cols-2 gap-3">
+          <Field label="Bộ đề">
+            <select className={INPUT} value={set.id} onChange={(e) => { setSetId(e.target.value); setGk(''); }}>
+              {sets.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </select>
+          </Field>
+          <Field label="Đoạn văn">
+            <select className={INPUT} value={g ? g.key : ''} onChange={(e) => setGk(e.target.value)} disabled={!groups.length}>
+              {groups.map((x, i) => <option key={x.key} value={x.key}>{`Đoạn ${i + 1} · câu ${x.qs.map((q) => q.num || '?').join(', ')}`}</option>)}
+            </select>
+          </Field>
+        </div>
+        <div className="flex gap-2 flex-wrap">
+          {[5, 6, 7].map((p) => <Chip key={p} active={part === p} onClick={() => { setPart(p); setGk(''); }}>Part {p}</Chip>)}
+        </div>
+      </div>
+      {g ? <EtsParaWork key={`${set.id}-${g.key}`} g={g} app={app} /> : <Empty icon="book" title="Chưa có đoạn văn" text={`Bộ đề này chưa có câu hỏi Part ${part}.`} />}
+    </div>
+  );
+};
+
+const ParaHub = ({ list, app }) => {
+  const [source, setSource] = useState('ai');
+  return (
+    <div className="space-y-4">
+      <div className="max-w-2xl mx-auto flex gap-2 flex-wrap items-center">
+        <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Nguồn đoạn văn:</span>
+        <Chip active={source === 'ai'} onClick={() => setSource('ai')}>AI tạo đoạn văn</Chip>
+        <Chip active={source === 'ets'} onClick={() => setSource('ets')}>Reading từ bộ đề ETS (Part 5–7)</Chip>
+      </div>
+      {source === 'ai' ? <ParagraphTranslate list={list} app={app} /> : <EtsParagraph app={app} />}
+    </div>
+  );
+};
+
+/* ============================== Trang Luyện đề TOEIC ============================== */
+const loadPdfJs = () => {
+  if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+  if (window.__pdfjsLoading) return window.__pdfjsLoading;
+  window.__pdfjsLoading = new Promise((resolve, reject) => {
+    const sc = document.createElement('script');
+    sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+    sc.onload = () => {
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+      resolve(window.pdfjsLib);
+    };
+    sc.onerror = () => {
+      window.__pdfjsLoading = null;
+      reject(new Error('Không tải được thư viện đọc PDF (cần Internet).'));
+    };
+    document.head.appendChild(sc);
+  });
+  return window.__pdfjsLoading;
+};
+
+const pdfToText = async (file) => {
+  const lib = await loadPdfJs();
+  const doc = await lib.getDocument({ data: await file.arrayBuffer() }).promise;
+  let out = '';
+  for (let p = 1; p <= doc.numPages; p++) {
+    const page = await doc.getPage(p);
+    const content = await page.getTextContent();
+    let line = '';
+    let lastY = null;
+    content.items.forEach((it) => {
+      const y = it.transform ? Math.round(it.transform[5]) : 0;
+      if (lastY !== null && Math.abs(y - lastY) > 3) line += '\n';
+      line += it.str + (it.hasEOL ? '\n' : ' ');
+      lastY = y;
+    });
+    out += `\n--- Trang ${p} ---\n${line}`;
+  }
+  return out.trim();
+};
+
+const chunkText = (text, size = 7000) => {
+  const parts = [];
+  let cur = '';
+  text.split('\n').forEach((ln) => {
+    if (cur.length + ln.length > size && cur) {
+      parts.push(cur);
+      cur = '';
+    }
+    cur += ln + '\n';
+  });
+  if (cur.trim()) parts.push(cur);
+  return parts;
+};
+
+const parseAnswerKey = (txt) => {
+  const map = {};
+  const re = /(?:^|[\s,;])(\d{1,3})\s*[.:)\-–]?\s*\(?([A-Da-d])\)?(?=$|[\s,;.])/g;
+  let m;
+  while ((m = re.exec(txt || ''))) map[parseInt(m[1], 10)] = m[2].toUpperCase();
+  return map;
+};
+
+const buildPdfPrompt = (chunk, partHint, key) =>
+  `Bạn là công cụ chuyển đề thi TOEIC (văn bản trích từ PDF) thành JSON. Chỉ trả về một mảng JSON, không giải thích, không dùng markdown.
+Mỗi phần tử là một câu hỏi với các khóa: "part" (số 1-7${partHint ? `, nếu không xác định được thì dùng ${partHint}` : ''}), "question_num" (số câu), "group_id" (các câu chung một đoạn văn/hội thoại cùng một mã ngắn, ví dụ "p3a"; để rỗng nếu câu đứng riêng), "passage_or_transcript" (đoạn văn, hội thoại hoặc script; chỉ điền ở câu đầu của nhóm), "question", "option_a", "option_b", "option_c", "option_d", "answer" (A/B/C/D; lấy từ đáp án bên dưới nếu có, nếu không có thì để rỗng), "translation" (để rỗng).
+Giữ nguyên nội dung tiếng Anh, không bịa thêm câu. Part 1 và 2 có thể để trống option nếu đề không in.
+${key ? `Đáp án:\n${key.slice(0, 3000)}\n` : ''}
+Văn bản đề:
+"""
+${chunk}
+"""`;
+
+const PdfImport = ({ app, onDone }) => {
+  const [text, setText] = useState('');
+  const [key, setKey] = useState('');
+  const [name, setName] = useState('');
+  const [partHint, setPartHint] = useState('');
+  const [provider, setProvider] = useState(app.sampleInfo.ok ? 'claude' : 'gemini');
+  const [busy, setBusy] = useState('');
+  const [err, setErr] = useState('');
+  const readPdf = async (e, setter) => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    setErr('');
+    setBusy('Đang đọc PDF…');
+    try {
+      const t = await pdfToText(f);
+      if (t.replace(/--- Trang \d+ ---/g, '').trim().length < 50) throw new Error('PDF này là ảnh scan, không có chữ để trích. Hãy dùng bản PDF có thể bôi đen chữ, hoặc OCR trước.');
+      setter(t);
+      if (!name) setName(f.name.replace(/\.pdf$/i, ''));
+    } catch (e2) {
+      setErr(e2 && e2.message ? e2.message : 'Không đọc được PDF.');
+    }
+    setBusy('');
+  };
+  const finish = (rows) => {
+    const km = parseAnswerKey(key);
+    const fixed = rows.map((o) => ({ ...o, test_name: name.trim() || 'Đề từ PDF', part: o.part || partHint, answer: o.answer || km[parseInt(o.question_num, 10)] || '' }));
+    const { sets, bad } = objectsToSets(fixed);
+    if (!sets.length) throw new Error('Không nhận diện được câu nào có đáp án. Hãy dán thêm bảng đáp án rồi thử lại.');
+    app.addExamSets(sets);
+    app.notify(`Đã nhập ${sets[0].qs.length} câu từ PDF${bad ? `, bỏ qua ${bad} câu thiếu đáp án/Part` : ''}.`);
+    onDone(sets[0].id);
+  };
+  const run = async () => {
+    setErr('');
+    try {
+      const chunks = chunkText(text);
+      const rows = [];
+      for (let i = 0; i < chunks.length; i++) {
+        setBusy(`AI đang chuyển đổi phần ${i + 1}/${chunks.length}…`);
+        const raw = await aiText(app, provider, buildPdfPrompt(chunks[i], partHint, key), 0.1);
+        const arr = extractJson(raw);
+        if (Array.isArray(arr)) rows.push(...arr);
+      }
+      finish(rows);
+    } catch (e) {
+      setErr(e && e.message ? e.message : 'Chuyển đổi thất bại.');
+    }
+    setBusy('');
+  };
+  const fileBtn = (id, label, setter) => (
+    <label className={`inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold cursor-pointer transition ${VARIANTS.soft}`}>
+      <Icon n="upload" size={18} /> {label}
+      <input id={id} type="file" accept=".pdf,application/pdf" className="sr-only" onChange={(e) => readPdf(e, setter)} />
+    </label>
+  );
+  return (
+    <div className="rounded-2xl border border-slate-200 dark:border-slate-700 p-4 space-y-3">
+      <p className="text-sm text-slate-600 dark:text-slate-300">Chọn file PDF đề thi (và PDF đáp án nếu có). App trích chữ ngay trên máy bạn rồi nhờ AI chia thành câu hỏi. File phải là PDF có chữ, không phải ảnh scan. PDF không có audio nên phần nghe dùng giọng đọc của trình duyệt.</p>
+      <div className="flex gap-2 flex-wrap">
+        {fileBtn('pdf-test', 'Chọn PDF đề', setText)}
+        {fileBtn('pdf-key', 'Chọn PDF đáp án', setKey)}
+      </div>
+      <div className="grid sm:grid-cols-2 gap-3">
+        <Field label="Tên bộ đề"><input id="pdf-name" className={INPUT} value={name} onChange={(e) => setName(e.target.value)} placeholder="ETS 2026 Test 1" /></Field>
+        <Field label="Part (nếu đề chỉ có một Part)">
+          <select id="pdf-part" className={INPUT} value={partHint} onChange={(e) => setPartHint(e.target.value)}>
+            <option value="">Tự nhận biết</option>
+            {[1, 2, 3, 4, 5, 6, 7].map((p) => <option key={p} value={p}>Part {p}</option>)}
+          </select>
+        </Field>
+      </div>
+      <Field label="Văn bản đề (có thể sửa lỗi trích xuất)"><textarea id="pdf-text" className={`${INPUT} font-mono text-xs min-h-32`} value={text} onChange={(e) => setText(e.target.value)} placeholder="Chọn PDF hoặc dán văn bản đề vào đây…" /></Field>
+      <Field label="Đáp án (dạng 1. A  2. C …, có thể dán tay)"><textarea id="pdf-key-text" className={`${INPUT} font-mono text-xs min-h-20`} value={key} onChange={(e) => setKey(e.target.value)} placeholder="1. A  2. C  3. B …" /></Field>
+      <AiSource app={app} provider={provider} setProvider={setProvider} keyId="pdf-gemini-key" />
+      <div className="flex gap-2 flex-wrap items-center">
+        <Btn onClick={run} disabled={!text.trim() || !!busy} icon="sparkles">{busy || 'Chuyển thành bộ đề'}</Btn>
+        <span className="text-xs text-slate-500">{text ? `${chunkText(text).length} lượt gọi AI` : ''}</span>
+      </div>
+      {err ? <div className="rounded-xl bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-300 text-sm p-3">{err}</div> : null}
+      <PasteFallback app={app} prompt={buildPdfPrompt(chunkText(text)[0] || '(dán văn bản đề vào đây)', partHint, key)} textId="pdf-paste" label="Không có API Key: dán JSON từng phần (phần đầu của đề)" onText={(t) => { const arr = extractJson(t); if (!Array.isArray(arr)) throw new Error('JSON phải là một mảng câu hỏi.'); finish(arr); }} />
+    </div>
+  );
+};
+
+const ExamHub = ({ app }) => {
+  const sets = allExamSets(app);
+  const [setId, setSetId] = useState('sample');
+  const [mode, setMode] = useState('part');
+  const [part, setPart] = useState(1);
+  const [instant, setInstant] = useState(true);
+  const [run, setRun] = useState(null);
+  const [err, setErr] = useState('');
+  const [pdfOpen, setPdfOpen] = useState(false);
+  const set = sets.find((s) => s.id === setId) || sets[0];
+  const counts = [1, 2, 3, 4, 5, 6, 7].map((p) => set.qs.filter((q) => q.part === p).length);
+
+  const onFile = async (e) => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    setErr('');
+    try {
+      const text = await f.text();
+      const { sets: ns, bad } = csvToSets(text);
+      app.addExamSets(ns);
+      setSetId(ns[0].id);
+      const n = ns.reduce((a, s) => a + s.qs.length, 0);
+      app.notify(`Đã nhập ${ns.length} bộ đề (${n} câu)${bad ? `, bỏ qua ${bad} dòng lỗi` : ''}.`);
+    } catch (e2) {
+      setErr(e2 && e2.message ? e2.message : 'Không đọc được file CSV.');
+    }
+  };
+
+  const modeCount = (m) => (m === 'part' ? counts[part - 1] : EXAM_MODES[m].parts.reduce((a, p) => a + counts[p - 1], 0));
+
+  if (run) {
+    return (
+      <div>
+        <ExamRunner key={run.key} set={run.set} mode={run.mode} part={run.part} instant={run.instant} app={app} onExit={() => setRun(null)} onRetry={() => setRun({ ...run, key: run.key + 1 })} />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-5">
+      <PageTitle title="Luyện đề TOEIC" sub="Import bộ đề ETS từ CSV, luyện từng Part hoặc thi thử có tính giờ." />
+
+      <section className={`${CARD} p-5 space-y-4`}>
+        <h3 className="font-bold">Bộ đề</h3>
+        <div className="flex flex-col sm:flex-row gap-3 sm:items-end">
+          <div className="flex-1">
+            <Field label="Chọn bộ đề">
+              <select id="exam-set" className={INPUT} value={set.id} onChange={(e) => setSetId(e.target.value)}>
+                {sets.map((s) => <option key={s.id} value={s.id}>{`${s.name} (${s.qs.length} câu)`}</option>)}
+              </select>
+            </Field>
+          </div>
+          {!set.builtin ? <Btn variant="outline" icon="trash" onClick={() => app.askConfirm(`Xóa bộ đề “${set.name}”?`, () => { app.deleteExamSet(set.id); setSetId('sample'); })}>Xóa bộ đề</Btn> : null}
+        </div>
+        <div className="flex gap-2 flex-wrap">
+          <label className={`inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold cursor-pointer transition ${VARIANTS.primary}`}>
+            <Icon n="upload" size={18} /> Import đề từ CSV
+            <input id="exam-csv" type="file" accept=".csv,text/csv" className="sr-only" onChange={onFile} />
+          </label>
+          <Btn variant="soft" icon="download" onClick={downloadSampleCsv}>Tải file CSV mẫu</Btn>
+          <Btn variant="soft" icon="file" onClick={() => setPdfOpen((v) => !v)}>{pdfOpen ? 'Đóng import PDF' : 'Import đề từ PDF'}</Btn>
+        </div>
+        {pdfOpen ? <PdfImport app={app} onDone={(id) => { setSetId(id); setPdfOpen(false); }} /> : null}
+        {err ? <div className="rounded-xl bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-300 text-sm p-3">{err}</div> : null}
+        <details className="rounded-xl bg-slate-50 dark:bg-slate-900/60 p-3 text-sm">
+          <summary className="cursor-pointer font-semibold">Định dạng file CSV (UTF-8)</summary>
+          <p className="mt-2 text-slate-600 dark:text-slate-300">Các cột: <code className="text-xs">{EXAM_COLS.join(', ')}</code>. Mỗi dòng là một câu hỏi; các câu cùng <b>group_id</b> dùng chung audio và đoạn văn (chỉ cần điền ở dòng đầu). Dùng dấu ngoặc kép cho ô có dấu phẩy hoặc xuống dòng. Part 1–2 để trống option nếu muốn ẩn nội dung đáp án như đề thật.</p>
+        </details>
+        <div className="flex gap-1.5 flex-wrap text-xs">
+          {counts.map((c, i) => <span key={i} className={`rounded-full px-2.5 py-1 font-semibold ${c ? 'bg-teal-50 text-teal-800 dark:bg-teal-500/15 dark:text-teal-200' : 'bg-slate-100 text-slate-400 dark:bg-slate-700'}`}>Part {i + 1}: {c}</span>)}
+        </div>
+      </section>
+
+      <section className={`${CARD} p-5 space-y-4`}>
+        <h3 className="font-bold">Chế độ luyện / thi</h3>
+        <div className="grid sm:grid-cols-2 gap-2">
+          {Object.keys(EXAM_MODES).map((m) => (
+            <button key={m} type="button" onClick={() => setMode(m)} className={`text-left rounded-xl border-2 p-3 transition ${mode === m ? 'border-teal-500 bg-teal-50 dark:bg-teal-500/10' : 'border-slate-200 dark:border-slate-700'}`}>
+              <p className="font-bold text-sm">{EXAM_MODES[m].label}</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">{EXAM_MODES[m].min ? `Đồng hồ đếm ngược ${EXAM_MODES[m].min} phút` : 'Không giới hạn thời gian'} · {modeCount(m)} câu trong bộ này</p>
+            </button>
+          ))}
+        </div>
+        {mode === 'part' ? (
+          <div className="space-y-2">
+            <div className="flex gap-2 flex-wrap">
+              {[1, 2, 3, 4, 5, 6, 7].map((p) => <Chip key={p} active={part === p} onClick={() => setPart(p)}>Part {p}</Chip>)}
+            </div>
+            <label className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
+              <input type="checkbox" checked={instant} onChange={(e) => setInstant(e.target.checked)} /> Xem đáp án và bản dịch ngay sau mỗi câu (bỏ chọn để nộp bài cuối phiên)
+            </label>
+          </div>
+        ) : null}
+        <Btn onClick={() => setRun({ key: 1, set, mode, part, instant })} disabled={modeCount(mode) === 0} icon="zap">Bắt đầu</Btn>
+        {modeCount(mode) === 0 ? <p className="text-xs text-amber-700 dark:text-amber-300">Bộ đề này chưa có câu hỏi cho chế độ đã chọn.</p> : null}
+      </section>
+    </div>
+  );
+};
+
+const isWeak = (w, today) => {
+  const lv = levelOf(w, today);
+  return lv !== 'Thành thạo' && (lv !== 'Đang nhớ' || (w.lapses || 0) > 0);
+};
+
 const Practice = ({ app, go }) => {
   const [mode, setMode] = useState('trans');
   const [deck, setDeck] = useState('__all');
-  const list = useMemo(() => app.words.filter((w) => deck === '__all' || w.deck === deck), [app.words, deck]);
+  const [weakOnly, setWeakOnly] = useState(false);
+  const list = useMemo(() => app.words.filter((w) => (deck === '__all' || w.deck === deck) && (!weakOnly || isWeak(w, app.today))), [app.words, deck, weakOnly]);
   const s = app.data.settings;
   const tabs = [
     { id: 'trans', label: 'Luyện dịch', icon: 'swap' },
@@ -3367,23 +4825,26 @@ const Practice = ({ app, go }) => {
         <Chip active={s.accent === 'en-GB'} onClick={() => app.setSetting('accent', 'en-GB')}>Giọng Anh</Chip>
         <Chip active={s.rate === 1} onClick={() => app.setSetting('rate', 1)}>1.0x</Chip>
         <Chip active={s.rate === 0.7} onClick={() => app.setSetting('rate', 0.7)}>Chậm 0.7x</Chip>
+        <span className="mx-1 text-slate-300 dark:text-slate-600">|</span>
+        <Chip active={!weakOnly} onClick={() => setWeakOnly(false)}>Tất cả từ</Chip>
+        <Chip active={weakOnly} onClick={() => setWeakOnly(true)}>Chỉ từ chưa thuộc / hay quên</Chip>
       </div>
       {list.length === 0 ? (
-        <Empty title="Bộ từ này đang trống" text="Hãy thêm từ vào kho để bắt đầu luyện tập." action={<Btn icon="plus" onClick={() => go('words')}>Đến kho từ vựng</Btn>} />
+        <Empty title="Bộ từ này đang trống" text={weakOnly ? 'Không còn từ nào chưa thuộc hoặc hay quên trong bộ này. Hãy chuyển sang “Tất cả từ”.' : 'Hãy thêm từ vào kho để bắt đầu luyện tập.'} action={<Btn icon="plus" onClick={() => go('words')}>Đến kho từ vựng</Btn>} />
       ) : mode === 'flash' ? (
-        <Flashcards key={deck} list={list} app={app} />
+        <Flashcards key={`${deck}-${weakOnly}`} list={list} app={app} />
       ) : mode === 'typing' ? (
-        <Typing key={deck} list={list} app={app} />
+        <Typing key={`${deck}-${weakOnly}`} list={list} app={app} />
       ) : mode === 'listen' ? (
-        <Listening key={deck} list={list} app={app} />
+        <Listening key={`${deck}-${weakOnly}`} list={list} app={app} />
       ) : mode === 'trans' ? (
-        <Translation key={deck} list={list} app={app} />
+        <Translation key={`${deck}-${weakOnly}`} list={list} app={app} />
       ) : mode === 'syn' ? (
-        <SynonymPractice key={deck} list={list} app={app} go={go} />
+        <SynonymPractice key={`${deck}-${weakOnly}`} list={list} app={app} go={go} />
       ) : mode === 'toeic' ? (
-        <ToeicListen key={deck} list={list} app={app} />
+        <ToeicHub key={`${deck}-${weakOnly}`} list={list} app={app} />
       ) : (
-        <ParagraphTranslate key={deck} list={list} app={app} />
+        <ParaHub key={`${deck}-${weakOnly}`} list={list} app={app} />
       )}
     </div>
   );
@@ -3964,7 +5425,11 @@ const writeMeta = (m) => {
   } catch (e) {}
 };
 
-const serializeCloud = (d) => JSON.stringify({ words: d.words, decks: d.decks, stats: d.stats, savedListening: d.savedListening || [], savedPassages: d.savedPassages || [], settings: { ...d.settings, geminiKey: '' } });
+const serializeCloud = (d) => {
+  const ex = d.examSets || [];
+  const small = JSON.stringify(ex).length < 250000;
+  return JSON.stringify({ words: d.words, decks: d.decks, stats: d.stats, savedListening: d.savedListening || [], savedPassages: d.savedPassages || [], examSets: small ? ex : [], settings: { ...d.settings, geminiKey: '' } });
+};
 
 const isPristine = (d) =>
   d.stats.points === 0 &&
@@ -4005,6 +5470,7 @@ const mergeData = (local, remote) => {
     decks: Array.from(new Set([...(local.decks || []), ...(remote.decks || [])])),
     savedListening: mergeSaved(local.savedListening, remote.savedListening),
     savedPassages: mergeSaved(local.savedPassages, remote.savedPassages),
+    examSets: mergeSaved(local.examSets, remote.examSets),
     stats: {
       ...ls,
       days: Array.from(new Set([...(ls.days || []), ...(rs.days || [])])).sort().slice(-200),
@@ -4083,6 +5549,7 @@ function useCloudSync({ data, setData, notify }) {
       settings: { ...base.settings, ...(rdata.settings || {}), geminiKey: cur.settings.geminiKey },
       savedListening: Array.isArray(rdata.savedListening) ? rdata.savedListening.slice(0, 15) : cur.savedListening || [],
       savedPassages: Array.isArray(rdata.savedPassages) ? rdata.savedPassages.slice(0, 15) : cur.savedPassages || [],
+      examSets: Array.isArray(rdata.examSets) && rdata.examSets.length ? rdata.examSets : cur.examSets || [],
     };
     dataRef.current = nd;
     setData(nd);
@@ -4428,6 +5895,7 @@ const NAV = [
   { id: 'words', label: 'Từ vựng', icon: 'book' },
   { id: 'review', label: 'Ôn tập', icon: 'refresh' },
   { id: 'practice', label: 'Luyện tập', icon: 'layers' },
+  { id: 'exam', label: 'Luyện đề TOEIC', short: 'Đề TOEIC', icon: 'trophy' },
   { id: 'games', label: 'Trò chơi', icon: 'gamepad' },
   { id: 'settings', label: 'Cài đặt', icon: 'sliders' },
 ];
@@ -4439,6 +5907,7 @@ function App() {
   const [confirmState, setConfirmState] = useState(null);
   const [addOpen, setAddOpen] = useState(null);
   const [editing, setEditing] = useState(null);
+  const [addPrefill, setAddPrefill] = useState(null);
   const [sampleInfo, setSampleInfo] = useState({ ok: false, images: false });
   const [systemDark] = useState(() => {
     try {
@@ -4585,6 +6054,19 @@ function App() {
     return record;
   }, [data.stats.bestQuiz, data.stats.bestScramble, data.stats.bestMatch]);
 
+  useEffect(() => {
+    if (!addOpen) setAddPrefill(null);
+  }, [addOpen]);
+  const openAddWord = useCallback((text, ctx) => {
+    setAddPrefill({ word: String(text).trim(), ...(ctx || {}) });
+    setAddOpen('manual');
+  }, []);
+  const addExamSets = useCallback((sets) => {
+    setData((d) => ({ ...d, examSets: [...sets, ...(d.examSets || [])].slice(0, 15) }));
+  }, []);
+  const deleteExamSet = useCallback((id) => {
+    setData((d) => ({ ...d, examSets: (d.examSets || []).filter((x) => x.id !== id) }));
+  }, []);
   const saveListening = useCallback((item) => {
     setData((d) => ({ ...d, savedListening: [{ ...item, id: uid(), createdAt: Date.now(), dateKey: dayKey() }, ...(d.savedListening || [])].slice(0, 15) }));
   }, []);
@@ -4645,6 +6127,9 @@ function App() {
     deleteListening,
     savePassage,
     deletePassage,
+    openAddWord,
+    addExamSets,
+    deleteExamSet,
     rateWord,
     finishGame,
     askConfirm,
@@ -4660,6 +6145,7 @@ function App() {
       case 'review': return <Review app={app} go={setTab} />;
       case 'practice': return <Practice app={app} go={setTab} />;
       case 'games': return <Games app={app} go={setTab} />;
+      case 'exam': return <ExamHub app={app} />;
       case 'settings': return <SettingsPage app={app} />;
       default: return <Dashboard app={app} go={setTab} />;
     }
@@ -4709,7 +6195,7 @@ function App() {
         <div className="max-w-4xl mx-auto px-4 sm:px-6 py-5 sm:py-8 pb-8">{page()}</div>
       </main>
 
-      <nav className="md:hidden grid grid-cols-6 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+      <nav className="md:hidden grid grid-cols-7 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
         {NAV.map((n) => (
           <button
             key={n.id}
@@ -4718,7 +6204,7 @@ function App() {
             className={`relative flex flex-col items-center gap-0.5 py-2 text-[10px] font-semibold ${tab === n.id ? 'text-teal-700 dark:text-teal-300' : 'text-slate-500 dark:text-slate-400'}`}
           >
             <Icon n={n.icon} size={21} />
-            {n.label}
+            {n.short || n.label}
             {n.id === 'review' && due > 0 ? <span className="absolute top-1 right-[22%] min-w-[1.1rem] h-[1.1rem] text-[10px] leading-[1.1rem] text-center font-bold rounded-full bg-amber-500 text-white">{due}</span> : null}
           </button>
         ))}
@@ -4741,6 +6227,7 @@ function App() {
           {addOpen === 'manual' ? (
             <WordForm
               app={app}
+              initial={addPrefill}
               onSubmit={(f) => {
                 addWords([{ word: f.word, ipa: f.ipa, pos: f.pos, meaning: f.meaning, example: f.example, synonyms: f.synonyms }], f.deck);
                 notify(`Đã thêm từ “${f.word}”.`);
