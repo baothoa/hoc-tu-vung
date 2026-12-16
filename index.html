@@ -1268,6 +1268,8 @@ const Review = ({ app, go }) => {
   const [flipped, setFlipped] = useState(false);
   const [val, setVal] = useState('');
   const [status, setStatus] = useState('ask');
+  const [sel, setSel] = useState(null);
+  const flipAt = useRef(0);
   const [showMc, setShowMc] = useState(false);
   const [picked, setPicked] = useState(null);
   const [synHit, setSynHit] = useState(false);
@@ -1295,8 +1297,13 @@ const Review = ({ app, go }) => {
   }, [idx, flipped, showMc]);
 
   useEffect(() => {
+    flipAt.current = performance.now();
+  }, [flipped, idx]);
+
+  useEffect(() => {
     const h = (e) => {
       if (app.modalOpen || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.timeStamp < flipAt.current) return;
       const el = e.target;
       const tag = (el && el.tagName) || '';
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -1304,12 +1311,16 @@ const Review = ({ app, go }) => {
       if (k === ' ' || k === 'Enter') {
         const inReview = el && el.closest && el.closest('[data-review]');
         if (inReview && (tag === 'BUTTON' || (el.getAttribute && el.getAttribute('role') === 'button'))) return;
-        if (!w || flipped) return;
+        if (!w) return;
         e.preventDefault();
+        if (flipped) {
+          if (k === 'Enter') rate(sel || (status === 'right' ? 'good' : 'forgot'));
+          return;
+        }
         reveal();
       } else if (flipped && w && ['1', '2', '3', '4'].includes(k)) {
         e.preventDefault();
-        rate(GRADES[Number(k) - 1].id);
+        setSel(GRADES[Number(k) - 1].id);
       } else if (!flipped && w && showMc && ['1', '2', '3', '4'].includes(k) && options[Number(k) - 1] !== undefined) {
         e.preventDefault();
         chooseMc(options[Number(k) - 1]);
@@ -1322,6 +1333,7 @@ const Review = ({ app, go }) => {
   const rate = (grade) => {
     if (!w) return;
     app.rateWord(w.id, grade);
+    setSel(null);
     if (grade === 'forgot') setQueue((q) => [...q, w.id]);
     setStat((s) => ({ done: s.done + 1, forgot: s.forgot + (grade === 'forgot' ? 1 : 0) }));
     setIdx((i) => i + 1);
@@ -1570,18 +1582,21 @@ const Review = ({ app, go }) => {
                 ) : null}
               </div>
             ) : null}
-            <p className="text-center text-sm text-slate-500 dark:text-slate-400 mb-2">Bạn nhớ từ này đến mức nào? (phím 1, 2, 3, 4)</p>
+            <p className="text-center text-sm text-slate-500 dark:text-slate-400 mb-2">Bạn nhớ từ này đến mức nào? Bấm phím 1, 2, 3, 4 để chọn mức, rồi nhấn Enter để sang thẻ tiếp</p>
             <div className="grid grid-cols-4 gap-2.5">
               {GRADES.map((g, gi) => {
                 const sub = g.id === 'forgot' ? 'Ôn ngay' : `${applyRating(w, g.id, app.today).interval} ngày`;
                 return (
-                  <button key={g.id} type="button" onClick={() => rate(g.id)} className={`rounded-2xl py-4 sm:py-5 font-bold shadow-sm transition active:scale-[.97] ${g.cls}`}>
+                  <button key={g.id} type="button" onClick={() => rate(g.id)} className={`rounded-2xl py-4 sm:py-5 font-bold shadow-sm transition active:scale-[.97] ${g.cls} ${(sel || (status === 'right' ? 'good' : 'forgot')) === g.id ? 'ring-4 ring-offset-2 ring-slate-900/40 dark:ring-white/50 ring-offset-white dark:ring-offset-slate-800 scale-[1.03]' : 'opacity-75'}`}>
                     <span className="block text-lg">{g.label} <span className="text-[11px] font-bold opacity-80">[{gi + 1}]</span></span>
                     <span className="block text-[11px] font-medium opacity-90">{sub}</span>
                   </button>
                 );
               })}
             </div>
+            <button type="button" onClick={() => rate(sel || (status === 'right' ? 'good' : 'forgot'))} className={`mt-3 w-full inline-flex items-center justify-center gap-2 rounded-2xl py-3.5 text-base font-bold shadow-md active:scale-[.99] transition ${VARIANTS.primary}`}>
+              Tiếp theo ({GRADES.find((g) => g.id === (sel || (status === 'right' ? 'good' : 'forgot'))).label}) · Enter ⏎
+            </button>
           </div>
         )}
       </div>
@@ -1784,7 +1799,7 @@ const QueueDone = ({ title, qu }) => (
   </div>
 );
 
-const AfterAnswer = ({ w, app, right, onGrade, auto = true }) => {
+const AfterAnswer = ({ w, app, right, onGrade, auto = false }) => {
   const syns = w.synonyms || [];
   const [chal, setChal] = useState('');
   const [res, setRes] = useState(null);
@@ -1795,8 +1810,9 @@ const AfterAnswer = ({ w, app, right, onGrade, auto = true }) => {
   og.current = onGrade;
   const mo = useRef(false);
   mo.current = !!app.modalOpen;
-  const rightRef = useRef(right);
-  rightRef.current = right;
+  const [sel, setSel] = useState(right ? 'good' : 'forgot');
+  const selRef = useRef(sel);
+  selRef.current = sel;
   const grade = (id) => {
     clearTimeout(timer.current);
     og.current(id);
@@ -1814,10 +1830,10 @@ const AfterAnswer = ({ w, app, right, onGrade, auto = true }) => {
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (['1', '2', '3', '4'].includes(e.key)) {
         e.preventDefault();
-        grade(GRADES[Number(e.key) - 1].id);
+        setSel(GRADES[Number(e.key) - 1].id);
       } else if (e.key === 'Enter' && tag !== 'BUTTON') {
         e.preventDefault();
-        grade(rightRef.current ? 'good' : 'forgot');
+        grade(selRef.current);
       } else if ((e.key === 's' || e.key === 'S') && synRef.current) {
         e.preventDefault();
         clearTimeout(timer.current);
@@ -1860,16 +1876,18 @@ const AfterAnswer = ({ w, app, right, onGrade, auto = true }) => {
           ) : null}
         </div>
       ) : null}
-      <p className="text-center text-sm text-slate-500 dark:text-slate-400">Bạn nhớ từ này đến mức nào? Bấm phím 1, 2, 3, 4 (Enter = {right ? 'Tốt' : 'Quên'}){syns.length ? ', phím S để gõ từ đồng nghĩa (Enter để trống hoặc Esc để thoát ô)' : ''}</p>
+      <p className="text-center text-sm text-slate-500 dark:text-slate-400">Bạn nhớ từ này đến mức nào? Bấm phím 1, 2, 3, 4 để chọn mức, rồi nhấn Enter để sang câu tiếp{syns.length ? ', phím S để gõ từ đồng nghĩa (Enter để trống hoặc Esc để thoát ô)' : ''}</p>
       <div className="grid grid-cols-4 gap-2.5">
         {GRADES.map((g, gi) => (
-          <button key={g.id} type="button" onClick={() => grade(g.id)} className={`rounded-2xl py-4 sm:py-5 font-bold shadow-sm transition active:scale-[.97] ${g.cls}`}>
+          <button key={g.id} type="button" onClick={() => grade(g.id)} className={`rounded-2xl py-4 sm:py-5 font-bold shadow-sm transition active:scale-[.97] ${g.cls} ${sel === g.id ? 'ring-4 ring-offset-2 ring-slate-900/40 dark:ring-white/50 ring-offset-white dark:ring-offset-slate-800 scale-[1.03]' : 'opacity-75'}`}>
             <span className="block text-lg">{g.label} <span className="text-[11px] font-bold opacity-80">[{gi + 1}]</span></span>
             <span className="block text-[11px] font-medium opacity-90">{g.id === 'forgot' || g.id === 'hard' ? 'Lặp lại sau 2 câu' : 'Đẩy lịch ôn xa'}</span>
           </button>
         ))}
       </div>
-      {right && auto && !syns.length ? <p className="text-center text-xs text-slate-400">Tự chuyển câu sau 0.9 giây (ghi nhận “Tốt”). Bấm một mức để chuyển ngay.</p> : null}
+      <button type="button" onClick={() => grade(sel)} className={`w-full inline-flex items-center justify-center gap-2 rounded-2xl py-3.5 text-base font-bold shadow-md active:scale-[.99] transition ${VARIANTS.primary}`}>
+        Tiếp theo ({GRADES.find((g) => g.id === sel).label}) · Enter ⏎
+      </button>
     </div>
   );
 };
