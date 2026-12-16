@@ -1310,6 +1310,9 @@ const Review = ({ app, go }) => {
       } else if (flipped && w && ['1', '2', '3', '4'].includes(k)) {
         e.preventDefault();
         rate(GRADES[Number(k) - 1].id);
+      } else if (!flipped && w && showMc && ['1', '2', '3', '4'].includes(k) && options[Number(k) - 1] !== undefined) {
+        e.preventDefault();
+        chooseMc(options[Number(k) - 1]);
       }
     };
     window.addEventListener('keydown', h);
@@ -1470,7 +1473,7 @@ const Review = ({ app, go }) => {
               }
               return (
                 <button key={opt} type="button" disabled={flipped} onClick={() => chooseMc(opt)} className={`w-full rounded-2xl border-2 px-4 py-3.5 font-semibold transition ${cls}`}>
-                  {opt}
+                  <span className="text-xs font-bold opacity-50 mr-2">{options.indexOf(opt) + 1}</span>{opt}
                 </button>
               );
             })}
@@ -1503,10 +1506,10 @@ const Review = ({ app, go }) => {
         )}
 
         <div className="min-h-[1.5rem] text-sm font-semibold">
-          {status === 'retry' ? <span className="text-rose-600 dark:text-rose-400">✗ Chưa đúng! Gợi ý: 2 chữ cái đầu là “{answerText.slice(0, 2)}”. Thử lại hoặc bấm “Hiện 4 đáp án”.</span> : null}
-          {status === 'right' && !synHit ? <span className="inline-flex rounded-full bg-emerald-600 text-white px-3 py-1 font-bold pop">✓ Correct!</span> : null}
-          {status === 'right' && synHit ? <span className="text-emerald-600 dark:text-emerald-400">Đúng từ đồng nghĩa! Từ chính của thẻ này là: {w.word}</span> : null}
-          {status === 'wrong' ? <span className="text-rose-600 dark:text-rose-400">Chưa đúng. Đáp án: {answerText}</span> : null}
+          {status === 'retry' ? <span className="text-rose-600 dark:text-rose-400"><WrongBadge />  Gợi ý: 2 chữ cái đầu là “{answerText.slice(0, 2)}”. Thử lại hoặc bấm “Hiện 4 đáp án”.</span> : null}
+          {status === 'right' && !synHit ? <CorrectBadge /> : null}
+          {status === 'right' && synHit ? <span className="text-emerald-600 dark:text-emerald-400"><Sfx kind="right" />Đúng từ đồng nghĩa! Từ chính của thẻ này là: {w.word}</span> : null}
+          {status === 'wrong' ? <span className="text-rose-600 dark:text-rose-400"><WrongBadge /> Đáp án: {answerText}</span> : null}
           {status === 'shown' ? <span className="text-amber-600 dark:text-amber-400">Đáp án: {answerText}</span> : null}
         </div>
       </div>
@@ -1671,8 +1674,70 @@ const LiveHint = ({ live }) =>
     )
   ) : null;
 
-const CorrectBadge = () => <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 text-white px-3 py-1 text-sm font-bold pop">✓ Correct!</span>;
-const WrongBadge = () => <span className="inline-flex items-center gap-1 rounded-full bg-rose-600 text-white px-3 py-1 text-sm font-bold">✗ Chưa đúng!</span>;
+/* ---- Âm báo đúng / sai (Web Audio, không cần file âm thanh) ---- */
+const SFX = {
+  on: (() => {
+    try {
+      return localStorage.getItem('vocabflow_sfx') !== '0';
+    } catch (e) {
+      return true;
+    }
+  })(),
+  ctx: null,
+};
+const setSfxOn = (v) => {
+  SFX.on = v;
+  try {
+    localStorage.setItem('vocabflow_sfx', v ? '1' : '0');
+  } catch (e) {}
+};
+const playSfx = (kind) => {
+  if (!SFX.on) return;
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    SFX.ctx = SFX.ctx || new AC();
+    const ac = SFX.ctx;
+    if (ac.state === 'suspended') ac.resume();
+    const t = ac.currentTime;
+    const tone = (f, st, d, type, g) => {
+      const o = ac.createOscillator();
+      const gn = ac.createGain();
+      o.type = type;
+      o.frequency.value = f;
+      gn.gain.setValueAtTime(0.0001, t + st);
+      gn.gain.exponentialRampToValueAtTime(g, t + st + 0.02);
+      gn.gain.exponentialRampToValueAtTime(0.0001, t + st + d);
+      o.connect(gn);
+      gn.connect(ac.destination);
+      o.start(t + st);
+      o.stop(t + st + d + 0.03);
+    };
+    if (kind === 'right') {
+      tone(660, 0, 0.16, 'sine', 0.2);
+      tone(880, 0.13, 0.26, 'sine', 0.2);
+    } else {
+      tone(230, 0, 0.2, 'sawtooth', 0.12);
+      tone(160, 0.17, 0.32, 'sawtooth', 0.12);
+    }
+  } catch (e) {}
+};
+const Sfx = ({ kind }) => {
+  useEffect(() => {
+    playSfx(kind);
+  }, []);
+  return null;
+};
+const CorrectBadge = () => (
+  <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 text-white px-4 py-1.5 text-base font-bold pop shadow">
+    <Sfx kind="right" />✓ Đúng rồi! Correct!
+  </span>
+);
+const WrongBadge = () => (
+  <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-600 text-white px-4 py-1.5 text-base font-bold shadow">
+    <Sfx kind="wrong" />✗ Chưa đúng!
+  </span>
+);
 
 const useQueue = (makeItems, app, wordOf = (x) => x) => {
   const [queue, setQueue] = useState(makeItems);
@@ -1724,26 +1789,39 @@ const AfterAnswer = ({ w, app, right, onGrade, auto = true }) => {
   const [chal, setChal] = useState('');
   const [res, setRes] = useState(null);
   const timer = useRef(null);
+  const synRef = useRef(null);
+  const mountedAt = useRef(0);
   const og = useRef(onGrade);
   og.current = onGrade;
   const mo = useRef(false);
   mo.current = !!app.modalOpen;
+  const rightRef = useRef(right);
+  rightRef.current = right;
   const grade = (id) => {
     clearTimeout(timer.current);
     og.current(id);
   };
   useEffect(() => {
+    mountedAt.current = performance.now();
     if (right && auto && !syns.length) timer.current = setTimeout(() => og.current('good'), 900);
     return () => clearTimeout(timer.current);
   }, []);
   useEffect(() => {
     const h = (e) => {
       if (mo.current || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+      if (e.timeStamp < mountedAt.current) return;
       const tag = (e.target && e.target.tagName) || '';
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (['1', '2', '3', '4'].includes(e.key)) {
         e.preventDefault();
         grade(GRADES[Number(e.key) - 1].id);
+      } else if (e.key === 'Enter' && tag !== 'BUTTON') {
+        e.preventDefault();
+        grade(rightRef.current ? 'good' : 'forgot');
+      } else if ((e.key === 's' || e.key === 'S') && synRef.current) {
+        e.preventDefault();
+        clearTimeout(timer.current);
+        synRef.current.focus();
       }
     };
     window.addEventListener('keydown', h);
@@ -1767,7 +1845,7 @@ const AfterAnswer = ({ w, app, right, onGrade, auto = true }) => {
         <div className="rounded-2xl border border-slate-200 dark:border-slate-700 p-3 space-y-2">
           <label htmlFor="follow-syn" className="block text-sm font-semibold">Từ này đồng nghĩa với những từ nào?</label>
           <form onSubmit={submitChal} className="flex gap-2">
-            <input id="follow-syn" className={`${INPUT} flex-1 min-w-0`} value={chal} onChange={(e) => setChal(e.target.value)} disabled={!!res} placeholder="Gõ các từ, cách nhau dấu phẩy" autoComplete="off" autoCapitalize="off" spellCheck={false} />
+            <input id="follow-syn" ref={synRef} className={`${INPUT} flex-1 min-w-0`} value={chal} onChange={(e) => setChal(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape' || (e.key === 'Enter' && !chal.trim())) { e.preventDefault(); e.target.blur(); } }} disabled={!!res} placeholder="Gõ các từ, cách nhau dấu phẩy" autoComplete="off" autoCapitalize="off" spellCheck={false} />
             <button type="submit" disabled={!!res || !chal.trim()} className={`shrink-0 rounded-xl px-4 py-2 text-sm font-semibold disabled:opacity-50 ${VARIANTS.primary}`}>Kiểm tra</button>
           </form>
           {res ? (
@@ -1782,7 +1860,7 @@ const AfterAnswer = ({ w, app, right, onGrade, auto = true }) => {
           ) : null}
         </div>
       ) : null}
-      <p className="text-center text-sm text-slate-500 dark:text-slate-400">Bạn nhớ từ này đến mức nào? (phím 1, 2, 3, 4)</p>
+      <p className="text-center text-sm text-slate-500 dark:text-slate-400">Bạn nhớ từ này đến mức nào? Bấm phím 1, 2, 3, 4 (Enter = {right ? 'Tốt' : 'Quên'}){syns.length ? ', phím S để gõ từ đồng nghĩa (Enter để trống hoặc Esc để thoát ô)' : ''}</p>
       <div className="grid grid-cols-4 gap-2.5">
         {GRADES.map((g, gi) => (
           <button key={g.id} type="button" onClick={() => grade(g.id)} className={`rounded-2xl py-4 sm:py-5 font-bold shadow-sm transition active:scale-[.97] ${g.cls}`}>
@@ -1851,8 +1929,9 @@ const TypingCard = ({ w, app, pos, total, onGrade, onResult }) => {
             className={`${INPUT} !text-lg text-center ${status === 'wrong' ? 'shake !border-rose-500 !bg-rose-50 dark:!bg-rose-500/10' : ''} ${status === 'right' ? 'pop !border-emerald-600 !bg-emerald-100 dark:!bg-emerald-500/25' : ''} ${liveCls(live)}`}
             value={val}
             onChange={(e) => setVal(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Escape' && !finished) { setStatus('shown'); onResult(false); } }}
             disabled={finished}
-            placeholder="Nhập từ tiếng Anh…"
+            placeholder="Nhập từ tiếng Anh… (Enter: kiểm tra · Esc: xem đáp án)"
             autoComplete="off"
             autoCapitalize="off"
             spellCheck={false}
@@ -1929,8 +2008,9 @@ const ListeningCard = ({ w, app, pos, total, onGrade, onResult }) => {
             className={`${INPUT} !text-lg text-center ${status === 'wrong' ? 'shake !border-rose-500 !bg-rose-50 dark:!bg-rose-500/10' : ''} ${status === 'right' ? 'pop !border-emerald-600 !bg-emerald-100 dark:!bg-emerald-500/25' : ''} ${liveCls(live)}`}
             value={val}
             onChange={(e) => setVal(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Escape' && !finished) { setStatus('shown'); onResult(false); } }}
             disabled={finished}
-            placeholder="Gõ từ bạn vừa nghe…"
+            placeholder="Gõ từ bạn vừa nghe… (Enter: kiểm tra · Esc: xem đáp án)"
             autoComplete="off"
             autoCapitalize="off"
             spellCheck={false}
@@ -2001,6 +2081,21 @@ const TransCard = ({ q, app, pos, total, onGrade, onResult }) => {
       onResult(false);
     }
   };
+  useEffect(() => {
+    if (q.fm !== 'mc' || finished) return undefined;
+    const h = (e) => {
+      if (app.modalOpen || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      const tag = (e.target && e.target.tagName) || '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const k = Math.max(['1', '2', '3', '4'].indexOf(e.key), ['a', 'b', 'c', 'd'].indexOf(String(e.key).toLowerCase()));
+      if (k >= 0 && q.options[k] !== undefined) {
+        e.preventDefault();
+        choose(q.options[k]);
+      }
+    };
+    window.addEventListener('keydown', h);
+    return () => window.removeEventListener('keydown', h);
+  });
   const submit = (e) => {
     e.preventDefault();
     if (finished || !val.trim()) return;
@@ -2032,7 +2127,7 @@ const TransCard = ({ q, app, pos, total, onGrade, onResult }) => {
 
         {q.fm === 'mc' ? (
           <div className="grid gap-2.5 text-left">
-            {q.options.map((opt) => {
+            {q.options.map((opt, oi) => {
               const isAns = opt === answer;
               let cls = 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-teal-500';
               if (finished) {
@@ -2042,10 +2137,11 @@ const TransCard = ({ q, app, pos, total, onGrade, onResult }) => {
               }
               return (
                 <button key={opt} type="button" disabled={finished} onClick={() => choose(opt)} className={`w-full rounded-2xl border-2 px-4 py-3.5 font-semibold transition ${cls}`}>
-                  {opt}
+                  <span className="text-xs font-bold opacity-50 mr-2">{oi + 1}</span>{opt}
                 </button>
               );
             })}
+            {!finished ? <p className="text-xs text-slate-400 text-center">Bấm phím 1–4 (hoặc A–D) để chọn đáp án</p> : null}
             <div className="min-h-[1.75rem] text-sm font-semibold">
               {status === 'right' ? <CorrectBadge /> : null}
               {status === 'wrong' ? <WrongBadge /> : null}
@@ -2059,8 +2155,9 @@ const TransCard = ({ q, app, pos, total, onGrade, onResult }) => {
               className={`${INPUT} !text-lg text-center ${status === 'retry' ? 'shake !border-rose-500 !bg-rose-50 dark:!bg-rose-500/10' : ''} ${status === 'right' ? 'pop !border-emerald-600 !bg-emerald-100 dark:!bg-emerald-500/25' : ''} ${liveCls(live)}`}
               value={val}
               onChange={(e) => setVal(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Escape' && !finished) { setStatus('shown'); onResult(false); } }}
               disabled={finished}
-              placeholder={enVi ? 'Gõ nghĩa tiếng Việt…' : 'Gõ từ tiếng Anh…'}
+              placeholder={enVi ? 'Gõ nghĩa tiếng Việt… (Enter: kiểm tra · Esc: xem đáp án)' : 'Gõ từ tiếng Anh… (Enter: kiểm tra · Esc: xem đáp án)'}
               autoComplete="off"
               autoCapitalize="off"
               spellCheck={false}
@@ -4718,7 +4815,7 @@ const JSON_KEYS = `Mỗi phần tử có các khóa: "part" (1-7), "question_num
 
 const buildPdfPrompt = (chunk, partHint, key, kind = 'auto', mode = 'exam') => {
   const head = `Bạn là công cụ chuyển sách đề TOEIC (văn bản trích từ PDF, có thể lẫn lỗi) thành JSON. Chỉ trả về MỘT mảng JSON, không giải thích, không dùng markdown. Giữ nguyên nội dung tiếng Anh, không bịa thêm câu.\n${ETS_STRUCTURE}\n${JSON_KEYS}`;
-  const kindNote = kind === 'lc' ? 'File này là Listening (LC): chỉ có câu 1–100.' : kind === 'rc' ? 'File này là Reading (RC): chỉ có câu 101–200.' : partHint ? `Nếu không xác định được Part thì dùng Part ${partHint}.` : '';
+  const kindNote = kind === 'lc' ? 'File này là Listening (LC): chỉ có câu 1–100.' : kind === 'rc' ? 'File này là Reading (RC): chỉ có câu 101–200.' : kind === 'both' ? 'File gồm cả LC (câu 1–100) và RC (câu 101–200). Hãy trích TẤT CẢ các câu có trong văn bản, cả Part 1–4 lẫn Part 5–7, không được bỏ qua phần Reading.' : `File có thể gồm LC (câu 1–100) và/hoặc RC (câu 101–200): hãy trích mọi câu có trong văn bản, không bỏ phần nào.${partHint ? ` Nếu không xác định được Part thì dùng Part ${partHint}.` : ''}`;
   if (mode === 'script') {
     return `${head}
 ${kindNote}
@@ -4949,7 +5046,7 @@ const ApplyKey = ({ app, set }) => {
 };
 
 /* ---- Trang PDF không có lớp chữ (ảnh scan): vẽ trang ra ảnh rồi nhờ AI đọc (OCR) ---- */
-const pdfPageImage = async (doc, p) => {
+const pdfPageImage = async (doc, p, half) => {
   const page = await doc.getPage(p);
   const v1 = page.getViewport({ scale: 1 });
   const scale = Math.min(2.2, 2000 / Math.max(v1.width, v1.height));
@@ -4958,13 +5055,21 @@ const pdfPageImage = async (doc, p) => {
   c.width = Math.ceil(vp.width);
   c.height = Math.ceil(vp.height);
   await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
-  const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.85));
-  return { mime: 'image/jpeg', base64: c.toDataURL('image/jpeg', 0.85).split(',')[1], blob };
+  let cv = c;
+  if (half === 0 || half === 1) {
+    const w = Math.ceil(c.width * 0.52);
+    cv = document.createElement('canvas');
+    cv.width = w;
+    cv.height = c.height;
+    cv.getContext('2d').drawImage(c, half === 0 ? 0 : c.width - w, 0, w, c.height, 0, 0, w, c.height);
+  }
+  const blob = await new Promise((r) => cv.toBlob(r, 'image/jpeg', 0.85));
+  return { mime: 'image/jpeg', base64: cv.toDataURL('image/jpeg', 0.85).split(',')[1], blob };
 };
 
 const PDF_OCR_PROMPTS = {
   key: 'Đây là một trang bảng đáp án của sách luyện thi TOEIC (có thể có chữ Hàn). Hãy chép lại thành văn bản thuần: mỗi mốc Test (ví dụ "실전 TEST 1", "기출 TEST 10") đứng một dòng riêng, theo sau là các cặp "số câu (chữ cái đáp án)" như "1 (D) 2 (A) 3 (B)" đúng thứ tự trong bảng, không bỏ sót câu nào. Nếu có lời thoại tiếng Anh thì chép nguyên văn. Chỉ trả về văn bản, không giải thích.',
-  text: 'Chép lại nguyên văn toàn bộ chữ trong ảnh trang đề thi TOEIC này theo đúng thứ tự đọc, giữ xuống dòng, giữ số câu và các lựa chọn (A) (B) (C) (D). Chỉ trả về văn bản, không giải thích, không thêm bình luận.',
+  text: 'Chép lại nguyên văn toàn bộ chữ trong ảnh trang đề thi TOEIC này theo đúng thứ tự đọc, giữ xuống dòng, giữ số câu và các lựa chọn (A) (B) (C) (D). Nếu trang có 2 cột thì đọc hết cột trái rồi mới sang cột phải, tuyệt đối không trộn dòng giữa hai cột. Chú ý phân biệt chữ l (L thường) với I (i hoa) và số 1, chữ O với số 0. Chỉ trả về văn bản, không giải thích, không thêm bình luận.',
 };
 
 const aiVision = async (app, provider, prompt, img) => {
@@ -4993,7 +5098,7 @@ const aiVision = async (app, provider, prompt, img) => {
 };
 
 /* provider = null: không OCR. Trả về { text, ocrN } */
-const extractPdfPages = async (app, provider, doc, from, to, kind, onProgress) => {
+const extractPdfPages = async (app, provider, doc, from, to, kind, onProgress, splitCols = false) => {
   const nums = [];
   const raw = {};
   for (let p = from; p <= to; p++) {
@@ -5019,7 +5124,12 @@ const extractPdfPages = async (app, provider, doc, from, to, kind, onProgress) =
     let t = clean(raw[p]);
     if (t.replace(/\s/g, '').length < 25 && provider) {
       if (onProgress) onProgress(p, to, true);
-      t = await aiVision(app, provider, PDF_OCR_PROMPTS[kind] || PDF_OCR_PROMPTS.text, await pdfPageImage(doc, p));
+      const pr = PDF_OCR_PROMPTS[kind] || PDF_OCR_PROMPTS.text;
+      if (splitCols) {
+        const left = await aiVision(app, provider, `${pr}\nẢnh này chỉ là NỬA TRÁI của trang (một cột). Chỉ chép nội dung trong cột này.`, await pdfPageImage(doc, p, 0));
+        const right = await aiVision(app, provider, `${pr}\nẢnh này chỉ là NỬA PHẢI của trang (một cột). Chỉ chép nội dung trong cột này.`, await pdfPageImage(doc, p, 1));
+        t = `${left}\n${right}`;
+      } else t = await aiVision(app, provider, pr, await pdfPageImage(doc, p));
       ocrN += 1;
     }
     out += `\n--- Trang ${p} ---\n${t}`;
@@ -5080,6 +5190,7 @@ const PdfImport = ({ app, target, onDone }) => {
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
   const [ocrOn, setOcrOn] = useState(true);
+  const [ocrCols, setOcrCols] = useState(false);
   const emptyMsg = 'Không đọc được chữ trong các trang này. Hãy bật “Đọc trang ảnh bằng AI (OCR)” bên dưới rồi bấm trích xuất lại.';
   const clampRange = (a, b) => {
     const total = pdf ? pdf.total : 0;
@@ -5122,7 +5233,7 @@ const PdfImport = ({ app, target, onDone }) => {
     try {
       const [x, y] = clampRange(a, b);
       setBusy('Đang trích xuất…');
-      const r = await extractPdfPages(app, ocrOn ? provider : null, pdf.doc, x, y, kindKey, (pg, last, ocr) => setBusy(`${ocr ? 'AI đang đọc ảnh trang' : 'Đang đọc trang'} ${pg}/${last}…`));
+      const r = await extractPdfPages(app, ocrOn ? provider : null, pdf.doc, x, y, kindKey, (pg, last, ocr) => setBusy(`${ocr ? 'AI đang đọc ảnh trang' : 'Đang đọc trang'} ${pg}/${last}…`), ocrCols);
       if (!hasPdfText(r.text)) throw new Error(emptyMsg);
       setter(r.text);
       if (r.ocrN) app.notify(`Đã dùng AI đọc ${r.ocrN} trang ảnh. Hãy kiểm tra lại văn bản.`);
@@ -5168,7 +5279,8 @@ const PdfImport = ({ app, target, onDone }) => {
   };
   const run = async () => {
     setErr('');
-    const jobs = chunkText(text).map((c) => ({ c, mode: 'exam' }));
+    const exChunks = chunkText(text);
+    const jobs = exChunks.map((c, i) => ({ c: i > 0 ? `[Ngữ cảnh cuối phần trước, chỉ để hiểu đoạn văn đang dở. Không trích lại các câu trong đoạn này nếu đã đủ ở phần trước]\n${exChunks[i - 1].slice(-1200)}\n[Hết ngữ cảnh]\n${c}` : c, mode: 'exam' }));
     if (effKey.trim().length > 200 && kind !== 'rc') chunkText(effKey).forEach((c) => jobs.push({ c, mode: 'script' }));
     const rows = [];
     let fail = 0;
@@ -5221,6 +5333,7 @@ const PdfImport = ({ app, target, onDone }) => {
             <option value="auto">Tự nhận biết</option>
             <option value="lc">LC (câu 1–100)</option>
             <option value="rc">RC (câu 101–200)</option>
+            <option value="both">LC + RC (file gộp, câu 1–200)</option>
           </select>
         </Field>
         <Field label="Part (nếu không theo số câu ETS)">
@@ -5240,6 +5353,9 @@ const PdfImport = ({ app, target, onDone }) => {
       <AiSource app={app} provider={provider} setProvider={setProvider} keyId="pdf-gemini-key" />
       <label className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
         <input type="checkbox" checked={ocrOn} onChange={(e) => setOcrOn(e.target.checked)} /> Đọc trang ảnh bằng AI (OCR) khi PDF không có lớp chữ
+      </label>
+      <label className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
+        <input type="checkbox" checked={ocrCols} onChange={(e) => setOcrCols(e.target.checked)} /> Trang ảnh có 2 cột (Part 7): cắt đôi trang, đọc riêng cột trái rồi cột phải (tốn gấp đôi lượt AI)
       </label>
       <div className="flex gap-2 flex-wrap items-center">
         <Btn onClick={run} disabled={!text.trim() || !!busy} icon="sparkles">{busy || (target.mode === 'merge' ? 'Chuyển và gộp vào bộ đề đã chọn' : 'Chuyển thành bộ đề')}</Btn>
@@ -5857,6 +5973,7 @@ const Practice = ({ app, go }) => {
   const [deck, setDeck] = useState('__all');
   const [weakOnly, setWeakOnly] = useState(false);
   const [optOpen, setOptOpen] = useState(false);
+  const [sfxOn, setSfxState] = useState(SFX.on);
   const list = useMemo(() => app.words.filter((w) => (deck === '__all' || w.deck === deck) && (!weakOnly || isWeak(w, app.today))), [app.words, deck, weakOnly]);
   const s = app.data.settings;
   const tabs = [
@@ -5899,6 +6016,11 @@ const Practice = ({ app, go }) => {
               <span className="text-xs font-semibold text-slate-500 w-20">Tốc độ</span>
               <Chip active={s.rate === 1} onClick={() => app.setSetting('rate', 1)}>1.0x</Chip>
               <Chip active={s.rate === 0.7} onClick={() => app.setSetting('rate', 0.7)}>Chậm 0.7x</Chip>
+            </div>
+            <div className="flex gap-2 flex-wrap items-center">
+              <span className="text-xs font-semibold text-slate-500 w-20">Âm báo</span>
+              <Chip active={sfxOn} onClick={() => { setSfxOn(true); setSfxState(true); playSfx('right'); }}>Bật âm đúng/sai</Chip>
+              <Chip active={!sfxOn} onClick={() => { setSfxOn(false); setSfxState(false); }}>Tắt</Chip>
             </div>
             <div className="flex gap-2 flex-wrap items-center">
               <span className="text-xs font-semibold text-slate-500 w-20">Từ luyện</span>
